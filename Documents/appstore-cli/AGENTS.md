@@ -38,12 +38,44 @@ All three are tied together by `go.work` at the repo root. **Do not import `cli`
 | `core/asc/request.go` | Generic JSON:API write helper (`do`) and Apple error parsing |
 | `core/asc/builds.go` | Build lookup by version+build number, `WaitForBuild` polling |
 | `core/asc/submit.go` | App Store submit flow: read-only `PlanSubmit`, mutating `ExecuteSubmit` |
+| `core/apperr/` | Typed errors, exit-code contract, error catalog (`catalog_entries.go`) and `Classify` (raw upstream text to stable code) |
+| `core/envelope/envelope.go` | Envelope v2 (the one JSON object printed in `-o json`) |
+| `core/journal/` | Append-only publish journal (JSONL, flock, rotation) with `Append`/`Query`/`Export` |
+| `core/redact/` | Secret redaction for anything persisted (journal args, notes) |
+| `core/telemetry/` | Store-call counter feeding `meta.store_calls` |
+| `core/altool/ipainfo.go` | Reads bundle id/version/build from an `.ipa` for the journal |
 | `core/altool/altool.go` | `xcrun altool` wrapper for IPA upload/validate (redacted plan, no key output) |
 | `server/rest/router.go` | All REST route definitions |
 | `server/rest/handlers.go` | REST handler implementations |
 | `server/graphql/schema.graphql` | GraphQL schema — source of truth for queryable types |
 | `server/graphql/schema.resolvers.go` | GraphQL resolver implementations |
-| `cli/cmd/root.go` | Global flags: `--output`, `--server` |
+| `cli/cmd/root.go` | Global flags: `--output`, `--server`, `--strict`; central error handling |
+| `cli/cmd/execute.go` | The single place that builds the envelope, classifies errors, writes the journal and picks the exit code |
+| `cli/cmd/run.go` | Per-run state commands report into (`setMode`, `setApp`, `warn`, `rowOK`/`rowFailed`, `recordUpstream`) |
+| `cli/cmd/capabilities_meta.go` | `capSpecs`: per-command facts (mutating, needs --yes, guards, errors). A test fails if a command lacks an entry |
+| `cli/cmd/playbooks.go` | Scenario playbooks as data (a test checks every command in them exists) |
+
+---
+
+## Using appctl as an agent
+
+appctl is built to be driven by agents. Always pass `-o json`.
+
+**Contract (envelope v2).** stdout carries exactly one JSON object:
+`{schema_version:"2", verdict:"pass|warn|fail", command, mode:"read|dry-run|validate|applied", result, warnings:[{code,message}], error?, meta:{appctl_version,run_id,started_at,duration_ms,host,store_calls}}`.
+`result` keeps each command's own shape. `mode` is what the command did, or on failure what it attempted (a failed `upload --yes` is `applied` with verdict `fail`). Any warning makes the verdict `warn`. In table mode the error is printed once on stderr (code, hint, first next action).
+
+**Exit codes.** 0 ok, 1 generic, 2 usage, 3 not found/unknown app, 4 auth/credentials/permission, 5 precondition refused, 6 upstream/transient (retryable), 7 partial success (verdict `warn`, some rows failed, see `warnings`). `error.exit_code` repeats it.
+
+**Reading errors.** On failure read `error.code` (stable, never reused), `error.hint`, then run `error.next_actions[].command` in order. `error.upstream` holds `store`, `http_status`, `api_codes`, `detail` and extracted `fields` (for `PLAY_WRONG_SIGNING_KEY`: `found_sha1`, `expected_sha1`). `retryable: true` means retry with backoff; otherwise fix the cause first. Unknown text: `appctl errors --match "<text>"`. Full catalog: `appctl errors`, one entry: `appctl errors CODE`.
+
+**Discovery.** `appctl capabilities -o json` lists every command (flags with type/default/required, read-only vs mutating, needs `--yes`, guards, exit codes, result schema, related errors) and scenario playbooks (`--playbook release-android`, `release-ios`, `check-live`, `troubleshoot-upload`, `rejected-app`, `wrong-signing-key`, `locked-keychain`, `rollback-halt-rollout`). Alias: `agent-guide`.
+
+**Safety.** Mutating commands only change a store with `--yes`; without it they are dry runs (exit 0). Add `--strict` to make that a refusal (`REFUSED_NEEDS_YES`, exit 5). Never run mutating commands to explore; use `release status`, `published`, `tracks`, `versions`, `diag`.
+
+**Journal.** Every mutating or validating invocation (upload, promote, rollout, submit, versions delete, builds wait; including failures and dry runs) appends one JSON line to `$APPCTL_HOME/journal.jsonl` (default `~/.local/state/appctl/journal.jsonl`, dir 0700, file 0600, flock, rotated at 10 MiB to `.1`..`.5`). It never stores secrets, key contents or full key paths (basenames only; free-text notes are reduced to a length). Query with `appctl journal [--app --since 7d --store --command --outcome --error-code --limit] -o json`; dump with `appctl journal export`. Journal write failures only add a `JOURNAL_UNAVAILABLE` warning.
+
+**Extending.** New command: add a `capSpecs` entry (the completeness test enforces it), report state through the helpers in `run.go`, return typed errors (`apperr.New/Wrap/Usage`). New failure mode: add a code to `core/apperr/codes.go`, an entry to `catalog_entries.go` (order matters: first match wins) and a classifier case in `apperr_test.go`. Never reuse or rename a code.
 
 ---
 

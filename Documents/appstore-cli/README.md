@@ -12,6 +12,7 @@ Includes a full CLI (`appctl`) and a REST + GraphQL server (`appctl-server`).
 - [Installation](#installation)
 - [Configuration](#configuration)
 - [CLI Reference](#cli-reference)
+- [Using appctl from an AI agent](#using-appctl-from-an-ai-agent)
 - [Server Reference](#server-reference)
 - [GraphQL API](#graphql-api)
 - [Building from Source](#building-from-source)
@@ -108,7 +109,10 @@ All commands support `--output table|json` and `--server <url>` (proxy to runnin
 -o string         Shorthand for --output
 --server string   Proxy all commands through an appctl-server base URL
 --no-header       Suppress column headers in table output
+--strict          Turn "dry run because --yes is missing" into exit 5 (REFUSED_NEEDS_YES)
 ```
+
+Exit codes: 0 ok, 1 generic, 2 usage, 3 not found/unknown app, 4 auth/credentials/permission, 5 precondition refused, 6 upstream/transient (retryable), 7 partial success.
 
 ### apps
 
@@ -270,6 +274,29 @@ Play report categories in GCS bucket:
 appctl users list             # App Store Connect + Play Console users
 appctl users list --output json
 ```
+
+---
+
+## Using appctl from an AI agent
+
+With `-o json` every command prints exactly one envelope on stdout:
+
+```json
+{"schema_version":"2","verdict":"fail","command":"upload","mode":"applied","result":null,"warnings":[],
+ "error":{"code":"PLAY_WRONG_SIGNING_KEY","category":"precondition","message":"...","hint":"...","retryable":false,
+          "next_actions":[{"command":"appctl capabilities --playbook wrong-signing-key","why":"ordered recovery steps"}],
+          "upstream":{"store":"google","http_status":400,"fields":{"found_sha1":"9F:..","expected_sha1":"4B:.."}},"exit_code":5},
+ "meta":{"appctl_version":"...","run_id":"...","started_at":"...","duration_ms":812,"host":"...","store_calls":3}}
+```
+
+| Command | Purpose |
+|---|---|
+| `appctl capabilities [--command C] [--playbook ID]` (alias `agent-guide`) | Every command with flags, guards, exit codes, result schema; scenario playbooks |
+| `appctl errors [CODE] [--match TEXT]` | Error catalog: cause, how to confirm, fix steps, next actions; classify raw upstream text |
+| `appctl journal [--app --since --store --command --outcome --limit]`, `journal export` | Publish history (append-only JSONL, no secrets) |
+| `appctl diag [--app A] [--offline]` | Real credential and connectivity checks, per-check verdict |
+
+Journal: `$APPCTL_HOME/journal.jsonl` (default `~/.local/state/appctl/journal.jsonl`). See AGENTS.md "Using appctl as an agent" for the full contract.
 
 ---
 
