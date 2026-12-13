@@ -67,6 +67,14 @@ const (
 	CodeASCRateLimit                = "ASC_RATE_LIMIT"
 	CodeASCNotFound                 = "ASC_NOT_FOUND"
 
+	// Signing management (appctl signing ...)
+	CodeSigningCertInUse       = "SIGNING_CERT_IN_USE"
+	CodeSigningLastDistCert    = "SIGNING_LAST_DISTRIBUTION_CERT"
+	CodeSigningProfileInUse    = "SIGNING_PROFILE_IN_USE"
+	CodeSigningProfileMismatch = "SIGNING_PROFILE_MISMATCH"
+	CodeSigningTargetNotFound  = "SIGNING_TARGET_NOT_FOUND"
+	CodeSigningTargetAmbiguous = "SIGNING_TARGET_AMBIGUOUS"
+
 	// altool
 	CodeAltoolAuthFailed = "ALTOOL_AUTH_FAILED"
 	CodeAltoolNotFound   = "ALTOOL_NOT_FOUND"

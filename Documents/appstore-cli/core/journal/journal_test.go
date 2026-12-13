@@ -151,3 +151,26 @@ func TestParseSince(t *testing.T) {
 		t.Fatal("want error")
 	}
 }
+
+func TestUntilFilterAndFieldsRoundTrip(t *testing.T) {
+	t.Setenv("APPCTL_HOME", t.TempDir())
+	old := Record{RunID: "a", TS: "2026-01-01T00:00:00Z", Command: "upload", Outcome: OutcomeFailed, Fields: map[string]string{"expected_sha1": "AA:BB"},
+		Artifact: &Artifact{Name: "x.aab", SignerSHA1: "CC:DD"}}
+	newer := Record{RunID: "b", TS: "2026-06-01T00:00:00Z", Command: "upload", Outcome: OutcomeOK}
+	for _, r := range []Record{old, newer} {
+		if err := Append(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	until, _ := time.Parse(time.RFC3339, "2026-03-01T00:00:00Z")
+	res, err := Query(Filter{Until: until})
+	if err != nil || res.Total != 1 || res.Records[0].RunID != "a" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if res.Records[0].Fields["expected_sha1"] != "AA:BB" || res.Records[0].Artifact.SignerSHA1 != "CC:DD" {
+		t.Fatalf("%+v", res.Records[0])
+	}
+	if CanonStore("android") != "google" || CanonStore("ios") != "apple" {
+		t.Fatal("CanonStore")
+	}
+}

@@ -32,6 +32,8 @@ type fakePlay struct {
 	Bundle string            // JSON returned by bundles.upload
 	// TrackList is the JSON returned by tracks.list.
 	TrackList string
+	// BundleList is the JSON returned by bundles.list ("" => {}).
+	BundleList string
 	// FailPath makes a request whose path ends with it return HTTP 400.
 	FailPath string
 }
@@ -68,6 +70,12 @@ func (f *fakePlay) serve(w http.ResponseWriter, r *http.Request) {
 			f.t.Errorf("bundle upload had an empty body")
 		}
 		io.WriteString(w, f.Bundle)
+	case r.Method == "GET" && strings.HasSuffix(path, "/edits/edit1/bundles"):
+		if f.BundleList == "" {
+			io.WriteString(w, `{}`)
+		} else {
+			io.WriteString(w, f.BundleList)
+		}
 	case r.Method == "GET" && strings.HasSuffix(path, "/edits/edit1/tracks"):
 		io.WriteString(w, f.TrackList)
 	case r.Method == "GET" && strings.Contains(path, "/tracks/"):

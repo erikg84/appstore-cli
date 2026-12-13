@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 type App struct {
@@ -11,6 +12,11 @@ type App struct {
 	PlayPackage       string
 	FirebaseProjectID string // GCP project ID for Firebase APIs (e.g. "dallaslabs-issspotter")
 	GA4PropertyID     string // GA4 property ID (e.g. "123456789") linked to this Firebase app
+	// UploadKeySHA1 is the SHA1 fingerprint of the Play upload key bundles of
+	// this app must be signed with (optional; `appctl diagnose --aab` compares
+	// against it). The environment variable APPCTL_UPLOAD_KEY_SHA1_<ALIAS>
+	// (alias upper-cased, non-alphanumerics as _) overrides it.
+	UploadKeySHA1 string
 }
 
 var Apps = map[string]App{
@@ -60,6 +66,23 @@ func Load() Credentials {
 		PlayKeyFile:          getenv("PLAY_KEY_FILE", filepath.Join(home, "Downloads", "play-service-account.json")),
 		FirebaseProjectID:    getenv("FIREBASE_PROJECT_ID", ""),
 	}
+}
+
+// UploadKeySHA1 returns the configured expected upload-key SHA1 for an alias
+// ("" when none is configured), preferring the environment override.
+func UploadKeySHA1(alias string) string {
+	var env strings.Builder
+	for _, r := range strings.ToUpper(alias) {
+		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			env.WriteRune(r)
+		} else {
+			env.WriteByte('_')
+		}
+	}
+	if v := os.Getenv("APPCTL_UPLOAD_KEY_SHA1_" + env.String()); v != "" {
+		return v
+	}
+	return Apps[alias].UploadKeySHA1
 }
 
 func getenv(key, fallback string) string {

@@ -41,6 +41,10 @@ type Artifact struct {
 	VersionName  string `json:"version_name,omitempty"` // marketing version
 	VersionCode  int64  `json:"version_code,omitempty"` // Android
 	BuildVersion string `json:"build_version,omitempty"`
+	// SignerSHA1 / SignerSHA256 are the fingerprints (colon-separated, upper
+	// case) of the certificate the bundle is signed with (Play uploads).
+	SignerSHA1   string `json:"signer_sha1,omitempty"`
+	SignerSHA256 string `json:"signer_sha256,omitempty"`
 }
 
 // Upstream holds the store-side identifiers a run produced or touched.
@@ -78,6 +82,9 @@ type Record struct {
 	DurationMS    int64     `json:"duration_ms"`
 	StoreCalls    int64     `json:"store_calls"`
 	Notes         []string  `json:"notes,omitempty"`
+	// Fields are structured facts extracted from the failure (for example
+	// expected_sha1/found_sha1 of PLAY_WRONG_SIGNING_KEY); never secrets.
+	Fields map[string]string `json:"fields,omitempty"`
 }
 
 // Dir returns the state directory: $APPCTL_HOME or ~/.local/state/appctl.
@@ -157,7 +164,7 @@ func files() []string {
 // Filter selects records. Zero fields match everything.
 type Filter struct {
 	App, Store, Command, Outcome, ErrorCode string
-	Since                                   time.Time
+	Since, Until                            time.Time
 	Limit                                   int // 0 = no limit
 }
 
@@ -180,6 +187,12 @@ func (f Filter) match(r Record) bool {
 	if !f.Since.IsZero() {
 		ts, err := time.Parse(time.RFC3339Nano, r.TS)
 		if err != nil || ts.Before(f.Since) {
+			return false
+		}
+	}
+	if !f.Until.IsZero() {
+		ts, err := time.Parse(time.RFC3339Nano, r.TS)
+		if err != nil || ts.After(f.Until) {
 			return false
 		}
 	}
@@ -321,3 +334,6 @@ func Writable() error {
 	unlock()
 	return nil
 }
+
+// CanonStore maps google/android/play to "google" and apple/ios/app-store to "apple".
+func CanonStore(s string) string { return canonStore(s) }
