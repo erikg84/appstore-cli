@@ -26,7 +26,13 @@ func newVersionsDeleteCmd() *cobra.Command {
 Only never-submitted versions can be deleted; versions in any other state
 (including READY_FOR_SALE and anything in review) are refused. Without --yes
 this command only prints what it would delete (dry run). Deleting is
-irreversible: the version's metadata and screenshots are lost.`,
+irreversible: the version's metadata and screenshots are lost.
+
+Apple only allows deleting the FIRST version of a platform, and not once any
+build has been uploaded for it. For any later version the API answers 409
+STATE_ERROR and appctl shows Apple's reasons. An unwanted later draft cannot be
+deleted; leave it unsubmitted and reuse it (rename its version string) for the
+next release.`,
 		Example: `  appctl versions delete iss-spotter 7.0.0            # dry run
   appctl versions delete iss-spotter 7.0.0 --yes      # really delete`,
 		Args: cobra.ExactArgs(2),
