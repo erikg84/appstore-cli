@@ -1,0 +1,51 @@
+{
+  "command": "boom",
+  "error": {
+    "category": "precondition",
+    "code": "PLAY_WRONG_SIGNING_KEY",
+    "exit_code": 5,
+    "hint": "Locate the upload keystore whose SHA1 equals the expected fingerprint (4B:E1:70:93:AA:0D:C5:3F:82:19:6C:D7:E8:55:21:B0:9A:3D:F4:0C); the credentials manifest can be wrong. Rebuild the .aab signed with it.",
+    "message": "edits.validate: googleapi: Error 400: The Android App Bundle was signed with the wrong key. Found: SHA1: 9F:2A:11:5C:7D:3E:90:B4:61:0A:CC:18:E2:47:5B:D3:8A:F0:2C:6E, expected: SHA1: 4B:E1:70:93:AA:0D:C5:3F:82:19:6C:D7:E8:55:21:B0:9A:3D:F4:0C.\nMore details:\nReason: badRequest, Message: \n",
+    "next_actions": [
+      {
+        "command": "keytool -list -v -keystore <keystore-path> | grep SHA1",
+        "why": "find the keystore whose SHA1 equals 4B:E1:70:93:AA:0D:C5:3F:82:19:6C:D7:E8:55:21:B0:9A:3D:F4:0C"
+      },
+      {
+        "command": "appctl capabilities --playbook wrong-signing-key",
+        "why": "ordered recovery steps"
+      },
+      {
+        "command": "appctl upload --store google --app venus --file <aab> --track internal",
+        "why": "dry run again after re-signing"
+      }
+    ],
+    "retryable": false,
+    "upstream": {
+      "api_codes": [
+        "badRequest"
+      ],
+      "detail": "found SHA1 9F:2A:11:5C:7D:3E:90:B4:61:0A:CC:18:E2:47:5B:D3:8A:F0:2C:6E, expected SHA1 4B:E1:70:93:AA:0D:C5:3F:82:19:6C:D7:E8:55:21:B0:9A:3D:F4:0C",
+      "fields": {
+        "expected": "4B:E1:70:93:AA:0D:C5:3F:82:19:6C:D7:E8:55:21:B0:9A:3D:F4:0C",
+        "expected_sha1": "4B:E1:70:93:AA:0D:C5:3F:82:19:6C:D7:E8:55:21:B0:9A:3D:F4:0C",
+        "found_sha1": "9F:2A:11:5C:7D:3E:90:B4:61:0A:CC:18:E2:47:5B:D3:8A:F0:2C:6E"
+      },
+      "http_status": 400,
+      "store": "google"
+    }
+  },
+  "meta": {
+    "appctl_version": "VERSION",
+    "duration_ms": 0,
+    "host": "HOST",
+    "run_id": "RUN_ID",
+    "started_at": "STARTED_AT",
+    "store_calls": 0
+  },
+  "mode": "read",
+  "result": null,
+  "schema_version": "2",
+  "verdict": "fail",
+  "warnings": []
+}

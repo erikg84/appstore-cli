@@ -1,0 +1,30 @@
+{
+  "command": "versions",
+  "error": {
+    "category": "not_found",
+    "code": "UNKNOWN_APP",
+    "exit_code": 3,
+    "hint": "Run `appctl apps` and use one of the aliases.",
+    "message": "unknown app \"nope\" (run `appctl apps` for the aliases)",
+    "next_actions": [
+      {
+        "command": "appctl apps",
+        "why": "list configured app aliases"
+      }
+    ],
+    "retryable": false
+  },
+  "meta": {
+    "appctl_version": "VERSION",
+    "duration_ms": 0,
+    "host": "HOST",
+    "run_id": "RUN_ID",
+    "started_at": "STARTED_AT",
+    "store_calls": 0
+  },
+  "mode": "read",
+  "result": null,
+  "schema_version": "2",
+  "verdict": "fail",
+  "warnings": []
+}

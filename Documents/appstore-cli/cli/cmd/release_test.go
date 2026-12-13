@@ -30,27 +30,50 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
-// runRoot executes a fresh command tree and returns what it printed.
+// TestMain keeps the publish journal of every test run out of the real home.
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "appctl-test-home")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("APPCTL_HOME", dir)
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+// newTestRoot builds a command tree with the real global flags and error plumbing.
+func newTestRoot(cmds ...*cobra.Command) *cobra.Command {
+	root := &cobra.Command{Use: "appctl"}
+	configureRoot(root)
+	root.AddCommand(cmds...)
+	return root
+}
+
+// runRoot executes a fresh command tree and returns what it printed on stdout
+// and the error the command returned (nil on success).
 func runRoot(t *testing.T, args ...string) (string, error) {
 	t.Helper()
-	root := &cobra.Command{Use: "appctl", SilenceErrors: true, SilenceUsage: true, PersistentPreRunE: rootCmd.PersistentPreRunE}
-	root.PersistentFlags().StringVar(&serverAddr, "server", "", "")
-	root.PersistentFlags().StringVarP(&outputFormat, "output", "o", "table", "")
-	root.PersistentFlags().BoolVar(&noHeader, "no-header", false, "")
-	root.AddCommand(newUploadCmd(), newPromoteCmd(), newRolloutCmd(), newSubmitCmd(), newReleaseCmd(), newBuildsCmd())
-	root.SetArgs(args)
+	out, _, _, err := runRootFull(t, newTestRoot(newUploadCmd(), newPromoteCmd(), newRolloutCmd(), newSubmitCmd(), newReleaseCmd(), newBuildsCmd()), args...)
+	return out, err
+}
 
+// runRootFull runs root and returns stdout, stderr, the exit code and the raw error.
+func runRootFull(t *testing.T, root *cobra.Command, args ...string) (string, string, int, error) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
 	old := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
-	var buf bytes.Buffer
+	var table bytes.Buffer
 	done := make(chan struct{})
-	go func() { io.Copy(&buf, r); close(done) }()
-	err := root.Execute()
+	go func() { io.Copy(&table, r); close(done) }()
+	code, err := executeErr(root, args, &stdout, &stderr)
 	w.Close()
 	os.Stdout = old
 	<-done
-	return buf.String(), err
+	// Table output (printed straight to os.Stdout) precedes nothing else in JSON mode.
+	return table.String() + stdout.String(), stderr.String(), code, err
 }
 
 type recorder struct {
@@ -433,6 +456,7 @@ func TestSubmitDryRunIsReadOnlyAndYesExecutes(t *testing.T) {
 		"POST /v1/reviewSubmissions":                               `{"data":{"type":"reviewSubmissions","id":"r1"}}`,
 		"POST /v1/reviewSubmissionItems":                           `{}`,
 		"PATCH /v1/reviewSubmissions/r1":                           `{}`,
+		"GET /v1/reviewSubmissions/r1":                             `{"data":{"type":"reviewSubmissions","id":"r1","attributes":{"state":"WAITING_FOR_REVIEW"}}}`,
 	}
 	rec := useASC(t, routes)
 	out, err := runRoot(t, "submit", "venus", "--version", "2.4.0", "--build", "17", "--whats-new-file", notes, "-o", "json")
@@ -535,4 +559,16 @@ func TestReleaseStatusShowsLivePendingAndRollout(t *testing.T) {
 			t.Errorf("retired version must be hidden: %#v", r)
 		}
 	}
+}
+
+// useFailingPlay points newPlayClient at a server that answers every call with its fixed error.
+func useFailingPlay(t *testing.T, srv *httptest.Server) {
+	t.Helper()
+	svc, err := androidpublisher.NewService(context.Background(), option.WithHTTPClient(srv.Client()), option.WithEndpoint(srv.URL+"/"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := newPlayClient
+	newPlayClient = func() (*play.Client, error) { return play.NewClientForService(svc), nil }
+	t.Cleanup(func() { newPlayClient = old })
 }

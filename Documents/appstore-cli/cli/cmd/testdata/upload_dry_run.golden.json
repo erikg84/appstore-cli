@@ -1,0 +1,30 @@
+{
+  "command": "upload",
+  "meta": {
+    "appctl_version": "VERSION",
+    "duration_ms": 0,
+    "host": "HOST",
+    "run_id": "RUN_ID",
+    "started_at": "STARTED_AT",
+    "store_calls": 0
+  },
+  "mode": "dry-run",
+  "result": {
+    "action": "upload",
+    "app": "venus",
+    "details": {
+      "notesLanguage": "en-US",
+      "package": "com.dallaslabs.venus",
+      "releaseName": "3.1.4",
+      "status": "draft",
+      "track": "production",
+      "versionCode": 314
+    },
+    "mode": "dry-run",
+    "store": "google",
+    "summary": "would upload app.aab (versionCode 314, versionName \"3.1.4\") of venus to production as a draft release (local checks passed; nothing sent)"
+  },
+  "schema_version": "2",
+  "verdict": "pass",
+  "warnings": []
+}

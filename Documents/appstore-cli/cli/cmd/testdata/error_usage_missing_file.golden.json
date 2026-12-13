@@ -1,0 +1,30 @@
+{
+  "command": "upload",
+  "error": {
+    "category": "usage",
+    "code": "USAGE_ERROR",
+    "exit_code": 2,
+    "hint": "Check the flags with `appctl capabilities --command \"<command>\"` and re-run.",
+    "message": "--file is required",
+    "next_actions": [
+      {
+        "command": "appctl capabilities",
+        "why": "machine-readable list of commands with flags, types, defaults and required flags"
+      }
+    ],
+    "retryable": false
+  },
+  "meta": {
+    "appctl_version": "VERSION",
+    "duration_ms": 0,
+    "host": "HOST",
+    "run_id": "RUN_ID",
+    "started_at": "STARTED_AT",
+    "store_calls": 0
+  },
+  "mode": "read",
+  "result": null,
+  "schema_version": "2",
+  "verdict": "fail",
+  "warnings": []
+}

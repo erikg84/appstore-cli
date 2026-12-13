@@ -1,0 +1,27 @@
+{
+  "command": "boom",
+  "meta": {
+    "appctl_version": "VERSION",
+    "duration_ms": 0,
+    "host": "HOST",
+    "run_id": "RUN_ID",
+    "started_at": "STARTED_AT",
+    "store_calls": 0
+  },
+  "mode": "read",
+  "result": [
+    "row"
+  ],
+  "schema_version": "2",
+  "verdict": "warn",
+  "warnings": [
+    {
+      "code": "ASC_AUTH_401",
+      "message": "venus (apple): app store connect GET /v1/apps/1/appStoreVersions (401): Authentication credentials are missing or invalid."
+    },
+    {
+      "code": "PARTIAL_FAILURE",
+      "message": "1 of 2 parts failed; the rest of result is valid"
+    }
+  ]
+}
