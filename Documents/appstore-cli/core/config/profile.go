@@ -52,16 +52,18 @@ type IOSProfile struct {
 
 // Profile is the per-app project profile (repo, build and signing facts).
 type Profile struct {
-	App          string            `json:"app"`
-	Repos        map[string]string `json:"repos,omitempty"` // ssh host alias -> repo path ("*" = any host)
-	OwnerRepo    bool              `json:"owner_repo"`      // true: pushing to origin main is allowed (erikg84/*)
-	Changelog    string            `json:"changelog,omitempty"`
-	Android      *AndroidProfile   `json:"android,omitempty"`
-	IOS          *IOSProfile       `json:"ios,omitempty"`
-	Notes        []string          `json:"notes,omitempty"`
-	Source       string            `json:"source,omitempty"` // seed | file (not persisted)
-	LastScan     string            `json:"last_scan,omitempty"`
-	ReleaseNotes string            `json:"release_notes_file,omitempty"`
+	App       string            `json:"app"`
+	Repos     map[string]string `json:"repos,omitempty"` // ssh host alias -> repo path ("*" = any host)
+	OwnerRepo bool              `json:"owner_repo"`      // true: pushing to origin main is allowed (erikg84/*)
+	Changelog string            `json:"changelog,omitempty"`
+	Android   *AndroidProfile   `json:"android,omitempty"`
+	IOS       *IOSProfile       `json:"ios,omitempty"`
+	Notes     []string          `json:"notes,omitempty"`
+	Source    string            `json:"source,omitempty"` // seed | file (not persisted)
+	LastScan  string            `json:"last_scan,omitempty"`
+	// CommitIgnore are path patterns (glob, matched against the path and its base name)
+	// that `release run --commit-dirty` never commits (build outputs).
+	CommitIgnore []string `json:"commit_ignore,omitempty"`
 }
 
 // seedProfiles are the pre-seeded project profiles. `appctl project init`
