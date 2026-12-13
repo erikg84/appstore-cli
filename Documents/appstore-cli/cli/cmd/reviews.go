@@ -46,7 +46,7 @@ Play reviews are fetched from the Google Play Developer API (last 7 days by defa
 					return die(err)
 				}
 				if wantsIOS(storeName) {
-					iosReviews, err := ascClient().ListReviews(app.ASCAppID)
+					iosReviews, err := newASCClient().ListReviews(app.ASCAppID)
 					if err != nil {
 						return die(err)
 					}

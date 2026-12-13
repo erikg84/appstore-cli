@@ -39,7 +39,7 @@ and the current tester count.`,
 				if err != nil {
 					return die(err)
 				}
-				groups, err = ascClient().ListBetaGroups(app.ASCAppID)
+				groups, err = newASCClient().ListBetaGroups(app.ASCAppID)
 				if err != nil {
 					return die(err)
 				}
@@ -78,7 +78,7 @@ including their email, name, and current invitation state.`,
 				if err != nil {
 					return die(err)
 				}
-				testers, err = ascClient().ListBetaTesters(app.ASCAppID)
+				testers, err = newASCClient().ListBetaTesters(app.ASCAppID)
 				if err != nil {
 					return die(err)
 				}

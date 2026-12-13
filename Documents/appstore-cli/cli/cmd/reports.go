@@ -65,7 +65,7 @@ The vendor number defaults to 92547182. Override with --vendor or ASC_VENDOR_ID.
 				}
 			} else {
 				var err error
-				reports, err = ascClient().GetSalesReport(vendor, date, strings.ToUpper(frequency))
+				reports, err = newASCClient().GetSalesReport(vendor, date, strings.ToUpper(frequency))
 				if err != nil {
 					return die(err)
 				}

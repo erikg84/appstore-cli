@@ -34,7 +34,7 @@ Google Play Console accounts, along with their roles and permissions.`,
 					return die(err)
 				}
 			} else {
-				ascUsers, err := ascClient().ListUsers()
+				ascUsers, err := newASCClient().ListUsers()
 				if err != nil {
 					return die(err)
 				}

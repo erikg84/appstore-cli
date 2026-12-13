@@ -142,7 +142,7 @@ func loadIOSInstallStats(appID, appName, yearMonth, breakdown string) ([]store.I
 	analyticsClient := ascAnalyticsClient()
 	downloadRows, err := analyticsClient.GetDownloadStats(appID)
 	if err != nil {
-		downloadRows, err = ascClient().GetDownloadStats(appID)
+		downloadRows, err = newASCClient().GetDownloadStats(appID)
 		if err != nil {
 			return nil, fmt.Errorf("ios download stats unavailable: %w", err)
 		}
@@ -151,7 +151,7 @@ func loadIOSInstallStats(appID, appName, yearMonth, breakdown string) ([]store.I
 
 	deletionRows, err := analyticsClient.GetInstallDeletionStats(appID)
 	if err != nil {
-		deletionRows, err = ascClient().GetInstallDeletionStats(appID)
+		deletionRows, err = newASCClient().GetInstallDeletionStats(appID)
 	}
 	if err == nil {
 		downloadStats = store.MergeInstallStats(downloadStats, store.ParseInstallStats(deletionRows, "ios", appName))

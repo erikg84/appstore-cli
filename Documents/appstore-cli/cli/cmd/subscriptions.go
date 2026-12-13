@@ -48,11 +48,11 @@ Use --store to target one platform or both.`,
 					return die(err)
 				}
 				if wantsIOS(storeName) {
-					groups, err := ascClient().ListSubscriptionGroups(app.ASCAppID)
+					groups, err := newASCClient().ListSubscriptionGroups(app.ASCAppID)
 					if err != nil {
 						return die(err)
 					}
-					ac := ascClient()
+					ac := newASCClient()
 					for _, group := range groups {
 						subs, err := ac.ListSubscriptions(group.ID)
 						if err != nil {

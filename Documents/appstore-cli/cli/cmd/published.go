@@ -23,7 +23,7 @@ type PublishedInfo struct {
 
 func publishedApple(alias string, app config.App) PublishedInfo {
 	info := PublishedInfo{App: alias, Store: "app-store"}
-	versions, err := ascClient().ListVersions(app.ASCAppID)
+	versions, err := newASCClient().ListVersions(app.ASCAppID)
 	if err != nil {
 		rowFailed(err, "apple", alias)
 		info.Note = "App Store Connect: " + oneLine(err.Error(), 80)

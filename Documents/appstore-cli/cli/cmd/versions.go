@@ -33,7 +33,7 @@ and the date the version was created.`,
 				if err := requireASCID(app, args[0]); err != nil {
 					return die(err)
 				}
-				versions, err = ascClient().ListVersions(app.ASCAppID)
+				versions, err = newASCClient().ListVersions(app.ASCAppID)
 				if err != nil {
 					return die(err)
 				}

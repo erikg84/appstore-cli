@@ -818,6 +818,6 @@ func TestMetaCountsStoreCalls(t *testing.T) {
 	out, _, code, _ := runRootFull(t, newTestRoot(newVersionsCmd()), "versions", "venus", "-o", "json")
 	meta := onlyOneJSONObject(t, out)["meta"].(map[string]any)
 	if code != 0 || meta["store_calls"].(float64) != 1 || meta["run_id"] == "" || meta["started_at"] == "" {
-		t.Fatalf("%d %v", code, meta)
+		t.Fatalf("%d %v\n%s", code, meta, out)
 	}
 }

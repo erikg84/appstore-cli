@@ -50,7 +50,7 @@ Use --store to target one platform or both.`,
 					return die(err)
 				}
 				if wantsIOS(storeName) {
-					iosItems, err := ascClient().ListIAPs(app.ASCAppID)
+					iosItems, err := newASCClient().ListIAPs(app.ASCAppID)
 					if err != nil {
 						return die(err)
 					}
