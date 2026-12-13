@@ -32,6 +32,9 @@ builds use "appctl tracks <app>" instead.`,
 				if err != nil {
 					return die(err)
 				}
+				if err := requireASCID(app, args[0]); err != nil {
+					return die(err)
+				}
 				builds, err = ascClient().ListBuilds(app.ASCAppID)
 				if err != nil {
 					return die(err)

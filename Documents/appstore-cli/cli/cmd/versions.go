@@ -30,6 +30,9 @@ and the date the version was created.`,
 				if err != nil {
 					return die(err)
 				}
+				if err := requireASCID(app, args[0]); err != nil {
+					return die(err)
+				}
 				versions, err = ascClient().ListVersions(app.ASCAppID)
 				if err != nil {
 					return die(err)
@@ -49,5 +52,6 @@ and the date the version was created.`,
 		},
 	}
 	cmd.Flags().IntVar(&limit, "limit", 0, "Maximum number of versions to show (0 = all)")
+	cmd.AddCommand(newVersionsDeleteCmd())
 	return cmd
 }

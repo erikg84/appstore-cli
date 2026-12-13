@@ -187,3 +187,12 @@ func listPlayUsers() ([]store.AppUser, error) {
 	}
 	return client.ListUsers("")
 }
+
+// requireASCID fails clearly for apps that have no App Store Connect id
+// (for example Android-only apps) instead of calling the API with an empty id.
+func requireASCID(app config.App, alias string) error {
+	if app.ASCAppID == "" {
+		return fmt.Errorf("app %q has no App Store Connect ID (Android-only?); this command needs an iOS app", alias)
+	}
+	return nil
+}
