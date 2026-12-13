@@ -193,7 +193,18 @@ func (c *Client) PlanSubmit(o SubmitOptions) (*SubmitPlan, error) {
 					return c.do("PATCH", "/v1/appStoreVersionLocalizations/"+url.PathEscape(current.ID), nil, body, nil)
 				})
 			default:
-				plan.add("set-whats-new", fmt.Sprintf("create %s localization with whatsNew (%d chars)", locale, len(whatsNew)), func(st *submitState) error {
+				plan.add("set-whats-new", fmt.Sprintf("set %s whatsNew (%d chars)", locale, len(whatsNew)), func(st *submitState) error {
+					// Apple copies the previous version's localizations onto a newly
+					// created version, so re-read at execution time: update the copy
+					// when it exists, create it only when it does not.
+					fresh, err := c.versionLocalizations(st.versionID)
+					if err != nil {
+						return err
+					}
+					if cur, ok := fresh[locale]; ok {
+						body := resource("appStoreVersionLocalizations", cur.ID, map[string]any{"whatsNew": whatsNew}, nil)
+						return c.do("PATCH", "/v1/appStoreVersionLocalizations/"+url.PathEscape(cur.ID), nil, body, nil)
+					}
 					body := resource("appStoreVersionLocalizations", "",
 						map[string]any{"locale": locale, "whatsNew": whatsNew},
 						map[string]any{"appStoreVersion": relation("appStoreVersions", st.versionID)})

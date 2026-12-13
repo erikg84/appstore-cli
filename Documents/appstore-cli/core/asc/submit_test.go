@@ -174,15 +174,16 @@ func TestExecuteSubmitRenamesEditableVersionAndRunsInOrder(t *testing.T) {
 
 func TestExecuteSubmitCreatesVersionAndLocalization(t *testing.T) {
 	client, fake := newFakeClient(t, map[string]func(string) (int, string){
-		"GET /v1/builds":                                      reply(200, strings.Replace(validBuild, `"usesNonExemptEncryption":null`, `"usesNonExemptEncryption":false`, 1)),
-		"GET /v1/apps/123/appStoreVersions":                   reply(200, `{"data":[]}`),
-		"GET /v1/reviewSubmissions":                           reply(200, `{"data":[]}`),
-		"POST /v1/appStoreVersions":                           reply(201, `{"data":{"type":"appStoreVersions","id":"vNew"}}`),
-		"POST /v1/appStoreVersionLocalizations":               reply(201, `{}`),
-		"PATCH /v1/appStoreVersions/vNew/relationships/build": reply(204, ``),
-		"POST /v1/reviewSubmissions":                          reply(201, `{"data":{"type":"reviewSubmissions","id":"r1"}}`),
-		"POST /v1/reviewSubmissionItems":                      reply(201, `{}`),
-		"PATCH /v1/reviewSubmissions/r1":                      reply(200, `{}`),
+		"GET /v1/builds":                                             reply(200, strings.Replace(validBuild, `"usesNonExemptEncryption":null`, `"usesNonExemptEncryption":false`, 1)),
+		"GET /v1/apps/123/appStoreVersions":                          reply(200, `{"data":[]}`),
+		"GET /v1/reviewSubmissions":                                  reply(200, `{"data":[]}`),
+		"POST /v1/appStoreVersions":                                  reply(201, `{"data":{"type":"appStoreVersions","id":"vNew"}}`),
+		"GET /v1/appStoreVersions/vNew/appStoreVersionLocalizations": reply(200, `{"data":[]}`),
+		"POST /v1/appStoreVersionLocalizations":                      reply(201, `{}`),
+		"PATCH /v1/appStoreVersions/vNew/relationships/build":        reply(204, ``),
+		"POST /v1/reviewSubmissions":                                 reply(201, `{"data":{"type":"reviewSubmissions","id":"r1"}}`),
+		"POST /v1/reviewSubmissionItems":                             reply(201, `{}`),
+		"PATCH /v1/reviewSubmissions/r1":                             reply(200, `{}`),
 	})
 	plan, err := client.PlanSubmit(submitOpts())
 	if err != nil {
@@ -259,5 +260,44 @@ func TestPlanSubmitRejectsBadReleaseType(t *testing.T) {
 	opts.ReleaseType = "SCHEDULED"
 	if _, err := client.PlanSubmit(opts); err == nil || !strings.Contains(err.Error(), "release type") {
 		t.Fatalf("expected release type error, got %v", err)
+	}
+}
+
+// Apple copies the previous version's localizations onto a new version, so a
+// plain POST of en-US 409s with "already exists"; the copy must be PATCHed.
+func TestExecuteSubmitUpdatesCopiedLocalizationOnNewVersion(t *testing.T) {
+	client, fake := newFakeClient(t, map[string]func(string) (int, string){
+		"GET /v1/builds":                                             reply(200, strings.Replace(validBuild, `"usesNonExemptEncryption":null`, `"usesNonExemptEncryption":false`, 1)),
+		"GET /v1/apps/123/appStoreVersions":                          reply(200, `{"data":[]}`),
+		"GET /v1/reviewSubmissions":                                  reply(200, `{"data":[]}`),
+		"POST /v1/appStoreVersions":                                  reply(201, `{"data":{"type":"appStoreVersions","id":"vNew"}}`),
+		"GET /v1/appStoreVersions/vNew/appStoreVersionLocalizations": reply(200, `{"data":[{"type":"appStoreVersionLocalizations","id":"loc9","attributes":{"locale":"en-US","whatsNew":"old text"}}]}`),
+		"PATCH /v1/appStoreVersionLocalizations/loc9":                reply(200, `{}`),
+		"PATCH /v1/appStoreVersions/vNew/relationships/build":        reply(204, ``),
+		"POST /v1/reviewSubmissions":                                 reply(201, `{"data":{"type":"reviewSubmissions","id":"r1"}}`),
+		"POST /v1/reviewSubmissionItems":                             reply(201, `{}`),
+		"PATCH /v1/reviewSubmissions/r1":                             reply(200, `{}`),
+	})
+	plan, err := client.PlanSubmit(submitOpts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.ExecuteSubmit(plan); err != nil {
+		t.Fatal(err)
+	}
+	var patched bool
+	for _, call := range fake.mutations() {
+		if call.Method == "POST" && call.Path == "/v1/appStoreVersionLocalizations" {
+			t.Fatalf("must not POST a duplicate localization: %+v", call)
+		}
+		if call.Method == "PATCH" && call.Path == "/v1/appStoreVersionLocalizations/loc9" {
+			patched = true
+			if v := jsonField(t, call.Body, "data.attributes.whatsNew"); v != "Fixes" {
+				t.Errorf("whatsNew=%v", v)
+			}
+		}
+	}
+	if !patched {
+		t.Fatal("copied localization was not updated")
 	}
 }
