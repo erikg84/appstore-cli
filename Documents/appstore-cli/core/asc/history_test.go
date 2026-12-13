@@ -1,6 +1,9 @@
 package asc
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestHistoryAndSigningReaders(t *testing.T) {
 	ok := func(body string) func(string) (int, string) { return func(string) (int, string) { return 200, body } }
@@ -44,5 +47,17 @@ func TestHistoryAndSigningReaders(t *testing.T) {
 	}
 	if len(fake.Calls) == 0 || fake.Calls[len(fake.Calls)-1].Method != "DELETE" {
 		t.Fatalf("%+v", fake.Calls)
+	}
+}
+
+func TestAssociatedErrorsAreLiftedIntoFields(t *testing.T) {
+	body := `{"errors":[{"code":"STATE_ERROR.ENTITY_STATE_INVALID","title":"x","detail":"This resource cannot be reviewed","meta":{"associatedErrors":{"/v1/ageRatingDeclarations/abc":[{"code":"ENTITY_ERROR.ATTRIBUTE.REQUIRED","detail":"You must provide a value for the attribute 'socialMedia'"}]}}}]}`
+	e := newAPIError("POST", "/v1/reviewSubmissionItems", 409, []byte(body))
+	f := e.UpstreamFields()
+	if len(e.Associated) != 1 || f["missing_attribute"] != "socialMedia" || f["associated_1_path"] != "/v1/ageRatingDeclarations/abc" || f["associated_1_code"] != "ENTITY_ERROR.ATTRIBUTE.REQUIRED" {
+		t.Fatalf("%+v %v", e.Associated, f)
+	}
+	if !strings.Contains(e.Error(), "socialMedia") {
+		t.Fatal(e.Error())
 	}
 }

@@ -178,7 +178,15 @@ func mapReview(review *androidpublisher.Review) store.Review {
 	}
 	result := store.Review{
 		Store:        "android",
+		ID:           review.ReviewId,
 		ReviewerName: review.AuthorName,
+	}
+	for _, comment := range review.Comments {
+		if comment != nil && comment.DeveloperComment != nil {
+			result.HasResponse = true
+			result.ResponseText = comment.DeveloperComment.Text
+			result.ResponseState = "PUBLISHED"
+		}
 	}
 	if latest != nil {
 		result.Rating = int(latest.StarRating)
@@ -222,4 +230,26 @@ func (c *Client) Ping(ctx context.Context, pkg string) error {
 		return err
 	}
 	return c.service.Edits.Delete(pkg, edit.Id).Context(ctx).Do()
+}
+
+// ReplyToReview publishes (or replaces: Play keeps one reply) the developer
+// reply to a review. Play limits the reply to 350 characters.
+func (c *Client) ReplyToReview(packageName, reviewID, text string) (string, error) {
+	resp, err := c.service.Reviews.Reply(packageName, reviewID, &androidpublisher.ReviewsReplyRequest{ReplyText: text}).Do()
+	if err != nil {
+		return "", err
+	}
+	if resp != nil && resp.Result != nil {
+		return resp.Result.ReplyText, nil
+	}
+	return text, nil
+}
+
+// GetReview reads one review by id.
+func (c *Client) GetReview(packageName, reviewID string) (store.Review, error) {
+	r, err := c.service.Reviews.Get(packageName, reviewID).Do()
+	if err != nil {
+		return store.Review{}, err
+	}
+	return mapReview(r), nil
 }

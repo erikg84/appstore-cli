@@ -81,10 +81,11 @@ func Codes() []string {
 
 // Signal is what the classifier knows about a failure.
 type Signal struct {
-	Text       string   // message plus upstream detail/codes
-	Store      string   // apple | google | "" (unknown)
-	HTTPStatus int      // 0 when unknown
-	APICodes   []string // upstream error codes
+	Text       string            // message plus upstream detail/codes
+	Store      string            // apple | google | "" (unknown)
+	HTTPStatus int               // 0 when unknown
+	APICodes   []string          // upstream error codes
+	Fields     map[string]string // structured upstream facts (e.g. associated errors)
 }
 
 func (e *Entry) matches(sig Signal) bool {

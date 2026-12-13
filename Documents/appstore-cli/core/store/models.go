@@ -38,6 +38,14 @@ type Review struct {
 	ReviewerName string `json:"reviewerName,omitempty"`
 	Date         string `json:"date"`
 	AppVersion   string `json:"appVersion,omitempty"`
+	// ID is the store's review id (needed to reply). Territory is the App
+	// Store storefront. HasResponse tells whether the developer already replied.
+	ID            string `json:"id,omitempty"`
+	Territory     string `json:"territory,omitempty"`
+	HasResponse   bool   `json:"hasResponse"`
+	ResponseText  string `json:"responseText,omitempty"`
+	ResponseState string `json:"responseState,omitempty"` // PENDING_PUBLISH | PUBLISHED (App Store)
+	ResponseID    string `json:"responseId,omitempty"`
 }
 
 type IAP struct {

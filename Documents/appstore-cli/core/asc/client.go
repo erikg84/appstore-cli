@@ -108,25 +108,7 @@ func (c *Client) ListBuilds(appID string) ([]store.Build, error) {
 }
 
 func (c *Client) ListReviews(appID string) ([]store.Review, error) {
-	var payload map[string]any
-	if err := c.getJSON(fmt.Sprintf("/v1/apps/%s/customerReviews", url.PathEscape(appID)), nil, &payload); err != nil {
-		return nil, err
-	}
-
-	reviews := make([]store.Review, 0, len(dataItems(payload)))
-	for _, item := range dataItems(payload) {
-		attributes := attrs(item)
-		reviews = append(reviews, store.Review{
-			Store:        "ios",
-			Rating:       intVal(attributes, "rating"),
-			Title:        firstNonEmpty(str(attributes, "title"), str(attributes, "headline")),
-			Body:         firstNonEmpty(str(attributes, "body"), str(attributes, "review")),
-			ReviewerName: firstNonEmpty(str(attributes, "reviewerName"), str(attributes, "reviewerNickname"), str(attributes, "nickname")),
-			Date:         firstNonEmpty(str(attributes, "createdDate"), str(attributes, "lastModifiedDate")),
-			AppVersion:   firstNonEmpty(str(attributes, "appVersionString"), str(attributes, "territory")),
-		})
-	}
-	return reviews, nil
+	return c.ListReviewDetails(appID, ReviewQuery{})
 }
 
 func (c *Client) getJSON(path string, query url.Values, target any) error {

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 )
 
@@ -18,6 +19,49 @@ type APIError struct {
 	Details []string
 	Codes   []string // Apple error codes, e.g. STATE_ERROR.ENTITY_STATE_INVALID
 	Raw     string
+	// Associated are Apple's errors[].meta.associatedErrors: the real causes
+	// behind a generic parent error (e.g. a 409 ENTITY_STATE_INVALID).
+	Associated []AssociatedError
+}
+
+// AssociatedError is one nested error: the resource path it concerns, its code and detail.
+type AssociatedError struct {
+	Path   string `json:"path"`
+	Code   string `json:"code"`
+	Detail string `json:"detail"`
+}
+
+// UpstreamFields exposes the nested errors to the classifier.
+func (e *APIError) UpstreamFields() map[string]string {
+	if len(e.Associated) == 0 {
+		return nil
+	}
+	f := map[string]string{}
+	var paths []string
+	for i, a := range e.Associated {
+		n := fmt.Sprint(i + 1)
+		f["associated_"+n+"_path"], f["associated_"+n+"_code"], f["associated_"+n+"_detail"] = a.Path, a.Code, a.Detail
+		paths = append(paths, a.Path)
+		if attr := attributeIn(a.Detail); attr != "" && f["missing_attribute"] == "" {
+			f["missing_attribute"] = attr
+		}
+		if f["associated_resource"] == "" {
+			f["associated_resource"] = a.Path
+		}
+	}
+	f["associated_count"] = fmt.Sprint(len(e.Associated))
+	return f
+}
+
+func attributeIn(detail string) string {
+	const marker = "attribute '"
+	if i := strings.Index(detail, marker); i >= 0 {
+		rest := detail[i+len(marker):]
+		if j := strings.Index(rest, "'"); j > 0 {
+			return rest[:j]
+		}
+	}
+	return ""
 }
 
 // UpstreamStore, UpstreamStatus, UpstreamCodes and UpstreamDetail let the
@@ -104,12 +148,29 @@ func newAPIError(method, path string, status int, body []byte) *APIError {
 			Code   string `json:"code"`
 			Title  string `json:"title"`
 			Detail string `json:"detail"`
+			Meta   struct {
+				Associated map[string][]struct {
+					Code   string `json:"code"`
+					Detail string `json:"detail"`
+				} `json:"associatedErrors"`
+			} `json:"meta"`
 		} `json:"errors"`
 	}
 	if json.Unmarshal(body, &parsed) == nil {
 		for _, e := range parsed.Errors {
 			if e.Code != "" {
 				apiErr.Codes = append(apiErr.Codes, e.Code)
+			}
+			var paths []string
+			for p := range e.Meta.Associated {
+				paths = append(paths, p)
+			}
+			sort.Strings(paths)
+			for _, p := range paths {
+				for _, a := range e.Meta.Associated[p] {
+					apiErr.Associated = append(apiErr.Associated, AssociatedError{Path: p, Code: a.Code, Detail: a.Detail})
+					apiErr.Details = append(apiErr.Details, fmt.Sprintf("%s: %s %s", p, a.Code, a.Detail))
+				}
 			}
 			switch {
 			case e.Detail != "":

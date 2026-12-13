@@ -34,6 +34,14 @@ func SignalFromError(err error, storeHint string) (Signal, string) {
 		sig.APICodes = up.UpstreamCodes()
 		detail = up.UpstreamDetail()
 		sig.Text += "\n" + detail + "\n" + strings.Join(sig.APICodes, " ")
+		if ff, ok := err.(interface{ UpstreamFields() map[string]string }); ok {
+			sig.Fields = ff.UpstreamFields()
+		} else {
+			var inner interface{ UpstreamFields() map[string]string }
+			if errors.As(err, &inner) {
+				sig.Fields = inner.UpstreamFields()
+			}
+		}
 	case errors.As(err, &gerr):
 		sig.Store = "google"
 		sig.HTTPStatus = gerr.Code
@@ -103,6 +111,13 @@ func build(entry *Entry, err error, sig Signal, upDetail string, vars map[string
 		for k, v := range f {
 			merged[k] = v
 		}
+	}
+	for k, v := range sig.Fields {
+		if fields == nil {
+			fields = map[string]string{}
+		}
+		fields[k] = v
+		merged[k] = v
 	}
 	e.applyEntry(entry, merged)
 	if sig.Store != "" || sig.HTTPStatus != 0 || len(fields) > 0 {
