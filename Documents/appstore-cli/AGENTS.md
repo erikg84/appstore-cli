@@ -94,6 +94,16 @@ Playbooks: `research-history`, `diagnose-failed-release`, `clean-signing-clutter
 
 ---
 
+## Releasing (agents: start here)
+
+Do not improvise a release by hand. Run `appctl help release-both` (or `release-android` / `release-ios`) and then
+`appctl release run <app> --version X --notes-file F` (plan), `... --yes` (execute, add `--detach` and `appctl jobs wait <id>` for long
+builds). A run that needs a person stops with exit 5 `HUMAN_ACTION_REQUIRED`: print `result.blocked.human_actions` to the owner, then
+`appctl release resume <run-id> --yes`. Never `pkill`, never create certificates or profiles, never choose an age-rating answer, never print
+a secret. Everything that went wrong in past releases is in `docs/KNOWN-FRICTIONS.md` with the command that handles it; every manual
+step is in `docs/RELEASE-COVERAGE.md`. New commands must have a `capSpec`, a `helpSpec` (long help, 3+ examples incl. a failure) and, if
+they replace a manual step, a row in `cli/cmd/coverage.go`; `docs/*.md` are generated (`-update`).
+
 ## Credentials & Environment
 
 Never hardcode secrets. Credentials load from env vars with fallback defaults in `config.go`:

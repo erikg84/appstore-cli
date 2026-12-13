@@ -1,0 +1,159 @@
+package cmd
+
+import (
+	"fmt"
+	"strings"
+)
+
+// covRow maps one manual step of the Weekend Playbook 1.1.0 / Cabinet Doors
+// 5.0.1 releases to the appctl command that now does it and the test that
+// proves it. A test fails if Command is not a real command/flag or Test does
+// not exist. Status "partial" rows state why in Note.
+type covRow struct {
+	Platform string // ANDROID | IOS | BOTH
+	Step     string
+	Command  string
+	Test     string
+	Status   string // codified | partial
+	Note     string
+}
+
+func c(p, step, command, test string) covRow { return covRow{p, step, command, test, "codified", ""} }
+
+var coverageMatrix = []covRow{
+	// ANDROID
+	c("ANDROID", "Locate repo and module", "appctl project show", "TestProjectCommands"),
+	c("ANDROID", "Seed/scan the per-app profile", "appctl project init", "TestProjectCommands"),
+	c("ANDROID", "Correct single profile fields", "appctl project set", "TestProjectCommands"),
+	c("ANDROID", "Scan keystore on disk by filename and SHA1", "appctl keystore find", "TestKeystoreCommands"),
+	c("ANDROID", "Scan other hosts (mac-studio backups, ~/android-keystore-keys, ~/Documents)", "appctl keystore find --hosts", "TestFindLocalAndRemoteRankMatchFirst"),
+	c("ANDROID", "Copy the right keystore from another host", "appctl keystore fetch --host", "TestKeystoreCommands"),
+	c("ANDROID", "Verify keystore against the expected SHA1", "appctl keystore verify", "TestKeystoreCommands"),
+	c("ANDROID", "Detect a wrong credentials-manifest entry", "appctl project check", "TestProjectCommands"),
+	c("ANDROID", "Find the working store/key password without printing it", "appctl keystore resolve", "TestResolveFindsSourcesWithoutValues"),
+	c("ANDROID", "Temporary keystore.properties or env overrides, deleted afterwards", "appctl build android", "TestBuildAndroid"),
+	c("ANDROID", "local.properties / ANDROID_HOME for a fresh clone", "appctl build android --no-copy-local-properties", "TestBuildAndroid"),
+	c("ANDROID", "Build from a clean clone of committed HEAD (no worktrees)", "appctl build android --clean-clone", "TestBuildAndroid"),
+	c("ANDROID", "Run unit tests of touched modules, parse XML into per-module and total counts", "appctl build android --test-touched", "TestBuildAndroid"),
+	c("ANDROID", "bundleRelease", "appctl build android", "TestBuildAndroid"),
+	c("ANDROID", "Verify AAB versionCode, versionName, signer SHA1", "appctl build android --expect-code", "TestBuildAndroid"),
+	c("ANDROID", "Copy the artifact to a stable path (artifacts[] with path/size/sha256/kind)", "appctl build android --artifact-dir", "TestBuildAndroid"),
+	c("ANDROID", "Write changelogs/<versionCode>.txt (<=500 chars)", "appctl version bump --notes-file", "TestVersionCommands"),
+	c("ANDROID", "Upload with track/status/rollout", "appctl release run --android-track", "TestReleaseRunFlow"),
+	c("ANDROID", "Play validate then commit the edit", "appctl release run --yes", "TestReleaseRunFlow"),
+	c("ANDROID", "Promote and staged rollout", "appctl release run --promote-to", "TestReleaseRunFlow"),
+	c("ANDROID", "Confirm via release status / verify", "appctl release verify", "TestReleaseVerifyAndOnboard"),
+	c("ANDROID", "Handle edits left open by a crashed run", "appctl release abort", "TestReleaseRunFlow"),
+	c("ANDROID", "403 wrong-key recovery path", "appctl keystore find", "TestReleaseRunFlow"),
+	c("ANDROID", "versionCode already used", "appctl version show", "TestVersionCommands"),
+	c("ANDROID", "Keystore documented at a stale path: warn with the real one, record it", "appctl project check --record", "TestProjectCheckFrictions"),
+	c("ANDROID", "Seed the expected upload SHA1 from the journal / last successful upload", "appctl keystore verify", "TestProjectCheckFrictions"),
+	// IOS
+	c("IOS", "Bump version/build in xcconfig or pbxproj", "appctl version bump --ios-build", "TestVersionCommands"),
+	c("IOS", "Unsigned archive with CODE_SIGNING_ALLOWED=NO, right scheme/config/destination", "appctl build ios", "TestBuildIOS"),
+	c("IOS", "Verify bundle id/version/build inside the archive by content", "appctl build ios --expect-build", "TestBuildIOS"),
+	c("IOS", "Check Distribution certs/profiles (3-cert cap) first, never create", "appctl signing certs list", "TestSignIOS"),
+	c("IOS", "Flag duplicate/clutter profiles as a blocker", "appctl signing profiles delete", "TestSignIOS"),
+	c("IOS", "Test the signing host (ssh, keychain unlocked, identity) before archiving", "appctl sign ios --check-host", "TestSignIOS"),
+	c("IOS", "Ship archive to the signing host (tar+scp)", "appctl sign ios --host", "TestSignIOS"),
+	c("IOS", "exportArchive with generated ExportOptions and ASC API key flags", "appctl sign ios --yes", "TestSignIOS"),
+	c("IOS", "Locked keychain: stop with the exact human command and resume", "appctl sign ios --resume", "TestSignIOS"),
+	c("IOS", "Copy the IPA back (found by content, not name), verify signer/profile/build", "appctl sign ios --out", "TestSignIOS"),
+	c("IOS", "altool validate and upload", "appctl upload --store apple", "TestUploadAppleOnlyDeliversWithYes"),
+	c("IOS", "Wait for processing", "appctl builds wait", "TestBuildsWaitReturnsWhenValid"),
+	c("IOS", "Export-compliance declaration", "appctl submit --uses-non-exempt-encryption", "TestSubmitDryRunIsReadOnlyAndYesExecutes"),
+	c("IOS", "Create/rename version, whatsNew create-vs-PATCH, attach build, review submission", "appctl submit --whats-new-file", "TestSubmitDryRunIsReadOnlyAndYesExecutes"),
+	c("IOS", "Age-rating gaps via associatedErrors -> age-rating set (owner decides)", "appctl age-rating set", "TestReleaseRunFlow"),
+	c("IOS", "Phased release", "appctl release run --phased-release", "TestReleaseRunFlow"),
+	c("IOS", "Verify live state", "appctl release verify", "TestReleaseVerifyAndOnboard"),
+	c("IOS", "Handle ASC rejections and existing drafts", "appctl release resume", "TestReleaseRunFlow"),
+	// BOTH
+	c("BOTH", "Dirty-tree warning and the two ways forward (commit-dirty / clean clone)", "appctl release run --commit-dirty", "TestReleaseRunFlow"),
+	c("BOTH", "Commit and push main for owner repos only (never worktrees/PRs)", "appctl version bump --push", "TestVersionCommands"),
+	c("BOTH", "Release notes authoring and char limits (Play 500, Apple 4000)", "appctl version bump --notes", "TestVersionCommands"),
+	c("BOTH", "Append the CHANGELOG", "appctl version bump", "TestVersionCommands"),
+	c("BOTH", "Evidence/journal per step", "appctl journal", "TestReleaseRunFlow"),
+	c("BOTH", "Resumable state and idempotent steps", "appctl release resume", "TestReleaseRunFlow"),
+	c("BOTH", "One-command orchestration with a dry-run plan", "appctl release run", "TestReleaseRunFlow"),
+	c("BOTH", "First-release readiness and console-only human steps", "appctl onboard", "TestReleaseVerifyAndOnboard"),
+	c("BOTH", "Fleet install with rollback", "appctl self install", "TestSelfAndRemote"),
+	c("BOTH", "Fleet rollback", "appctl self rollback", "TestSelfAndRemote"),
+	c("BOTH", "Fleet rollout over the ssh aliases", "appctl self rollout --hosts", "TestSelfAndRemote"),
+	c("BOTH", "Long builds exceed tool timeouts: tracked background jobs, never pkill", "appctl jobs cancel", "TestJobs"),
+	c("BOTH", "Run a build/sign/release detached and collect it later", "appctl release run --detach", "TestJobs"),
+	c("BOTH", "Remote steps through a shipped script, never inline quoting", "appctl remote run --script-file", "TestSelfAndRemote"),
+	c("BOTH", "Missing helper tools reported with install commands; no gh dependency", "appctl project check", "TestProjectCheckFrictions"),
+	c("BOTH", "Self-documenting CLI: long help, topics, manual", "appctl docs --all", "TestHelpSystem"),
+	{"BOTH", "Windows hosts (blackprime) fleet install", "appctl self install", "TestSelfAndRemote", "partial", "Windows has no POSIX shell over ssh in this fleet: reported unsupported, installed by hand"},
+	{"IOS", "Reply to App Review in the Resolution Center", "appctl help limitations", "TestResolutionCenterIsDocumentedAsUnavailable", "partial", "not in the public App Store Connect API; documented, not codifiable"},
+	{"IOS", "Unlock the signing keychain", "appctl sign ios --check-host", "TestSignIOS", "partial", "only the owner can type the password; appctl detects, stops with the exact command and resumes"},
+}
+
+func renderCoverageText() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d rows: manual step -> appctl command -> test. A test fails when a row names a command or test that does not exist.\n\n", len(coverageMatrix))
+	for _, r := range coverageMatrix {
+		mark := ""
+		if r.Status != "codified" {
+			mark = "  [PARTIAL: " + r.Note + "]"
+		}
+		fmt.Fprintf(&b, "%-8s %-78s\n         -> %s   (%s)%s\n", r.Platform, r.Step, r.Command, r.Test, mark)
+	}
+	return b.String()
+}
+
+func coverageMarkdown() string {
+	var b strings.Builder
+	b.WriteString("# Release coverage matrix\n\nGenerated by `appctl docs --coverage` (also `appctl help coverage`). Every manual step of the Weekend Playbook 1.1.0 and Cabinet Doors 5.0.1 releases maps to an appctl command and a test; `TestCoverageAndFrictions` fails if a row points to a command, flag or test that does not exist.\n\n")
+	fmt.Fprintf(&b, "Rows: %d\n\n| Platform | Manual step | appctl | Test | Status |\n|---|---|---|---|---|\n", len(coverageMatrix))
+	for _, r := range coverageMatrix {
+		st := r.Status
+		if r.Note != "" {
+			st += ": " + r.Note
+		}
+		fmt.Fprintf(&b, "| %s | %s | `%s` | `%s` | %s |\n", r.Platform, r.Step, r.Command, r.Test, st)
+	}
+	return b.String()
+}
+
+// frictions are the things that did not work smoothly in the first two releases and the CLI behavior that now handles each.
+type friction struct {
+	N        int
+	Problem  string
+	Handling string
+	Command  string
+	Test     string
+}
+
+var frictions = []friction{
+	{1, "Keystore documented at a stale path; keystore.properties missing in a fresh clone", "project check searches known locations and hosts by filename and SHA1, warns about stale doc paths with the real value, --record writes it into the profile; build generates a temporary keystore.properties itself", "appctl project check --record", "TestProjectCheckFrictions"},
+	{2, "Clean clone had no local.properties (SDK location not found after 18s)", "build detects ANDROID_HOME / ~/Library/Android/sdk / the source checkout's local.properties in preflight and creates local.properties in the clone", "appctl build android", "TestBuildAndroid"},
+	{3, "Long builds hit tool timeouts; pkill killed the ssh session", "build/sign/release run are tracked jobs (pid, process groups, log, envelope); --detach returns at once; jobs list/status/logs/wait/cancel signal only the job's own processes", "appctl jobs cancel", "TestJobs"},
+	{4, "zsh 'no matches found' on remote globs; wildcard plutil silently failed", "No shell globs anywhere: paths are resolved in Go or with quoted find over bash -s, and printed in the envelope as artifacts[] (path, size, sha256, kind)", "appctl build android", "TestBuildAndroid"},
+	{5, "IPA and .app names come from the scheme/target, not the alias", "Artifacts are discovered by content (bundle id inside Info.plist), not by assumed name", "appctl sign ios", "TestSignIOS"},
+	{6, "Archive version/build had to be verified by hand", "build ios reads bundle id/version/build from the archive and fails loudly with BUILD_ARTIFACT_MISMATCH", "appctl build ios --expect-build", "TestBuildIOS"},
+	{7, "Uncommitted work was part of the release", "release run preflight lists the dirty files and offers exactly two next_actions: --commit-dirty (generated message, build outputs excluded, profile commit_ignore) or --from-clean-clone --commit", "appctl release run --commit-dirty", "TestReleaseRunFlow"},
+	{8, "gh not installed; helper tools missing", "project check reports missing git/java/keytool/xcodebuild/ssh with install commands; nothing in appctl depends on gh", "appctl project check", "TestProjectCheckFrictions"},
+	{9, "Previous accepted signer SHA1 had to be derived from an old AAB", "The expected upload SHA1 is seeded from the profile, the registry, the last PLAY_WRONG_SIGNING_KEY or the signer recorded by the last successful upload", "appctl keystore verify", "TestProjectCheckFrictions"},
+	{10, "Tests took ~8 minutes with an unhelpful log; counts parsed by hand", "build android --test prints module-by-module results and a total in result.tests", "appctl build android --test-touched", "TestBuildAndroid"},
+	{11, "BSD/zsh quoting, hung heredocs, quoting over ssh", "Remote steps are shipped as scripts on stdin (bash -s); appctl remote run does it for one-off steps", "appctl remote run --script-file", "TestSelfAndRemote"},
+	{12, "CI keychains/certs/profiles created by past automation polluted the account", "sign ios never creates certs or profiles; preflight refuses without an active Distribution cert and ACTIVE profile, and treats duplicate ACTIVE profiles as a blocker with signing profiles delete as next action", "appctl signing profiles delete", "TestSignIOS"},
+	{13, "Export worked only after the owner unlocked the keychain; export script hand-written", "sign ios generates the export; --check-host tests (without prompting) reachability, keychain and identity before a long archive; a locked keychain stops with the exact unlock command and resumes", "appctl sign ios --check-host", "TestSignIOS"},
+}
+
+func frictionsMarkdown() string {
+	var b strings.Builder
+	b.WriteString("# Known frictions and the appctl behavior that handles each\n\nGenerated by `appctl docs --frictions` (also `appctl help frictions`). A test checks every command and test named here exists.\n\n| # | What went wrong | What appctl does now | Command | Test |\n|---|---|---|---|---|\n")
+	for _, f := range frictions {
+		fmt.Fprintf(&b, "| %d | %s | %s | `%s` | `%s` |\n", f.N, f.Problem, f.Handling, f.Command, f.Test)
+	}
+	return b.String()
+}
+
+func renderFrictionsText() string {
+	var b strings.Builder
+	for _, f := range frictions {
+		fmt.Fprintf(&b, "%2d. %s\n    NOW: %s\n    USE: %s\n", f.N, f.Problem, f.Handling, f.Command)
+	}
+	return b.String()
+}

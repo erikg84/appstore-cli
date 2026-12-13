@@ -184,6 +184,30 @@ Details worth knowing:
 - `submit` only acts on a version in `PREPARE_FOR_SUBMISSION` (it creates one, or renames the editable one), needs a `VALID` build, and refuses while another review submission is waiting or in review.
 - Apple has no REST endpoint for the binary: `altool` does the delivery (`--p8-file-path`, so the key is never copied or printed).
 
+### Releasing end to end (project, version, keystore, build, sign, release run)
+
+appctl does the whole release: every manual step of the Weekend Playbook 1.1.0 and Cabinet Doors 5.0.1 releases is a command, listed in
+[docs/RELEASE-COVERAGE.md](docs/RELEASE-COVERAGE.md) (each row has a test). Frictions that were hit and the behavior that now handles each:
+[docs/KNOWN-FRICTIONS.md](docs/KNOWN-FRICTIONS.md). The full generated manual is [docs/MANUAL.md](docs/MANUAL.md) (`appctl docs --all`).
+
+```bash
+appctl onboard <app>                       # readiness checklist + the console-only human steps
+appctl project check <app> --probe-hosts   # repo, versions, keystore fingerprint, SDK, tools, git state
+appctl version show <app>                  # repo vs stores, next free versionCode / build
+appctl release run <app> --version 1.2.3 --notes-file notes.txt            # plan only
+appctl release run <app> --version 1.2.3 --notes-file notes.txt --from-clean-clone --commit --push --yes --detach
+appctl jobs wait <job-id>                  # long builds run as tracked jobs; never pkill
+appctl release resume <run-id> --yes       # after a failure or a human step (HUMAN_ACTION_REQUIRED, exit 5)
+appctl release verify <app>                # expected vs live on both stores
+appctl self rollout --hosts all --yes      # install this CLI on the fleet (rollback: appctl self rollback)
+```
+
+Help is the documentation: `appctl <command> --help` shows purpose, flags, exit codes, JSON shape, worked examples (including failures),
+common errors with fixes, side effects and undo. Guides: `appctl help` (release-android, release-ios, release-both, signing-ios,
+signing-android, keystores, versioning, age-rating, resume, human-steps, new-app-onboarding, fleet-rollout, troubleshooting-index,
+limitations, coverage, frictions). A test fails when a command lacks long help, three examples or a capabilities entry, when a catalog
+error code has no documented fix, or when the generated docs are stale (`go test ./cli/cmd -run 'TestManualIsCurrent|TestCoverageAndFrictions' -update`).
+
 ### reviews
 
 ```bash

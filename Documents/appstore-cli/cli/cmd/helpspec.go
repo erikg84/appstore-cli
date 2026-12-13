@@ -13,6 +13,7 @@ type helpEx struct {
 // generated from the command tree, capSpecs and the error catalog by
 // renderHelp (helpsys.go), so the manual cannot drift from the code.
 type helpSpec struct {
+	Long        string   // used only when the command has no Long of its own
 	When        string   // when to use it
 	Prereqs     []string // prerequisites
 	SideEffects []string // what it mutates
