@@ -66,6 +66,7 @@ func init() {
 		newVersionsCmd(),
 		newBuildsCmd(),
 		newTracksCmd(),
+		newPublishedCmd(),
 		newReviewsCmd(),
 		newInstallsCmd(),
 		newIAPCmd(),
