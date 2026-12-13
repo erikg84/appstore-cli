@@ -97,12 +97,17 @@ func (c *Client) ListTracks(packageName string) ([]store.Track, error) {
 		for _, release := range track.Releases {
 			versionCodes := make([]int64, len(release.VersionCodes))
 			copy(versionCodes, release.VersionCodes)
-			tracks = append(tracks, store.Track{
+			entry := store.Track{
 				Name:         track.Track,
 				Status:       release.Status,
 				VersionCodes: versionCodes,
 				VersionName:  release.Name,
-			})
+			}
+			if release.UserFraction > 0 {
+				fraction := release.UserFraction
+				entry.UserFraction = &fraction
+			}
+			tracks = append(tracks, entry)
 		}
 	}
 	return tracks, nil

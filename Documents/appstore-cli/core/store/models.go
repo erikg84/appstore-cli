@@ -26,6 +26,8 @@ type Track struct {
 	Status       string  `json:"status"`
 	VersionCodes []int64 `json:"versionCodes"`
 	VersionName  string  `json:"versionName"`
+	// UserFraction is the staged-rollout fraction (0-1) of an inProgress or halted release.
+	UserFraction *float64 `json:"userFraction,omitempty"`
 }
 
 type Review struct {
