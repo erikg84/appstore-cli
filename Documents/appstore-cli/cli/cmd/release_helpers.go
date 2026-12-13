@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/dallaslabs/appctl/core/altool"
+	"github.com/dallaslabs/appctl/core/apperr"
 	"github.com/dallaslabs/appctl/core/config"
 	"github.com/dallaslabs/appctl/core/play"
 )
@@ -30,6 +31,7 @@ type releaseOutput struct {
 }
 
 func printRelease(out releaseOutput) error {
+	setMode(envMode(out.Mode))
 	return render(out, func() {
 		fmt.Printf("%s [%s] %s\n", strings.ToUpper(out.Mode), out.Store, out.Summary)
 	})
@@ -39,17 +41,20 @@ func printRelease(out releaseOutput) error {
 // configured app. An unknown dotted name is treated as a raw Play package.
 func resolveAppRef(ref string) (string, config.App, error) {
 	if app, ok := config.Apps[ref]; ok {
+		setApp(ref)
 		return ref, app, nil
 	}
 	for alias, app := range config.Apps {
 		if (app.PlayPackage != "" && app.PlayPackage == ref) || (app.ASCAppID != "" && app.ASCAppID == ref) {
+			setApp(alias)
 			return alias, app, nil
 		}
 	}
 	if strings.Contains(ref, ".") {
+		setApp(ref)
 		return ref, config.App{PlayPackage: ref}, nil
 	}
-	return "", config.App{}, fmt.Errorf("unknown app %q (use an alias from `appctl apps`, a Play package or an App Store Connect id)", ref)
+	return "", config.App{}, apperr.Newf(apperr.CodeUnknownApp, "unknown app %q (use an alias from `appctl apps`, a Play package or an App Store Connect id)", ref)
 }
 
 // requirePlayPackage returns the Play package of an app or a clear error.
@@ -59,7 +64,7 @@ func requirePlayPackage(ref string) (string, string, error) {
 		return "", "", err
 	}
 	if app.PlayPackage == "" {
-		return "", "", fmt.Errorf("app %q has no Google Play package", alias)
+		return "", "", apperr.Newf(apperr.CodeNoPlayPackage, "app %q has no Google Play package", alias)
 	}
 	return alias, app.PlayPackage, nil
 }
@@ -74,13 +79,13 @@ func normalizeReleaseStore(value string) (string, error) {
 	case "":
 		return "", nil
 	}
-	return "", fmt.Errorf("invalid store %q (expected google or apple)", value)
+	return "", apperr.Usage("invalid store %q (expected google or apple)", value)
 }
 
 // loadText returns inline text or the contents of a file (not both).
 func loadText(inline, file, inlineFlag, fileFlag string) (string, error) {
 	if inline != "" && file != "" {
-		return "", fmt.Errorf("use either --%s or --%s, not both", inlineFlag, fileFlag)
+		return "", apperr.Usage("use either --%s or --%s, not both", inlineFlag, fileFlag)
 	}
 	if file != "" {
 		raw, err := os.ReadFile(file)
@@ -94,7 +99,7 @@ func loadText(inline, file, inlineFlag, fileFlag string) (string, error) {
 
 func noServer(name string) error {
 	if serverAddr != "" {
-		return fmt.Errorf("%s does not support --server; run it directly", name)
+		return apperr.Newf(apperr.CodeServerUnsupported, "%s does not support --server; run it directly", name)
 	}
 	return nil
 }

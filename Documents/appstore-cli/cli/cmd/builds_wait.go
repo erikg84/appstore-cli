@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/dallaslabs/appctl/core/asc"
+	"github.com/dallaslabs/appctl/core/journal"
 	"github.com/spf13/cobra"
 )
 
@@ -42,11 +43,15 @@ after the upload. Exits non-zero when processing ends FAILED/INVALID or the
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
+			setStore("apple")
 			ref, err := newASCClient().WaitForBuild(ctx, app.ASCAppID, version, build, interval, func(state string) {
 				if outputFormat != "json" {
 					fmt.Fprintf(os.Stderr, "%s build %s (%s): %s\n", time.Now().Format("15:04:05"), build, version, state)
 				}
 			})
+			if ref != nil {
+				recordUpstream(func(u *journal.Upstream) { u.ASCBuildID, u.BuildProcessing = ref.ID, ref.ProcessingState })
+			}
 			if err != nil {
 				return die(err)
 			}

@@ -1,20 +1,29 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
+	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"sort"
+	"strings"
+	"time"
 
+	"github.com/dallaslabs/appctl/core/apperr"
 	"github.com/dallaslabs/appctl/core/config"
+	"github.com/dallaslabs/appctl/core/journal"
 	"github.com/spf13/cobra"
 )
 
 type diagCheck struct {
-	Name    string `json:"name"`
-	Verdict string `json:"verdict"`
-	Detail  string `json:"detail,omitempty"`
-	Fix     string `json:"fix,omitempty"`
+	Name       string `json:"name"`
+	Verdict    string `json:"verdict"`
+	Detail     string `json:"detail,omitempty"`
+	Fix        string `json:"fix,omitempty"`
+	ErrorCode  string `json:"error_code,omitempty"`
+	Network    bool   `json:"network_call,omitempty"`
+	DurationMS int64  `json:"duration_ms,omitempty"`
 }
 
 type diagResult struct {
@@ -24,166 +33,230 @@ type diagResult struct {
 	Summary map[string]int `json:"summary"`
 }
 
+// diagSeams let tests replace the network checks.
+var (
+	diagASCPing  = func() (int, error) { return ascClient().Ping() }
+	diagPlayPing = func(ctx context.Context, pkg string) error {
+		c, err := playClient()
+		if err != nil {
+			return err
+		}
+		return c.Ping(ctx, pkg)
+	}
+	diagServerPing = func(addr string) error {
+		client := &http.Client{Timeout: 10 * time.Second}
+		resp, err := client.Get(strings.TrimRight(addr, "/") + "/healthz")
+		if err != nil {
+			return err
+		}
+		resp.Body.Close()
+		if resp.StatusCode >= 300 {
+			return fmt.Errorf("healthz answered %s", resp.Status)
+		}
+		return nil
+	}
+)
+
 func newDiagCmd() *cobra.Command {
-	return &cobra.Command{
+	var appFlag string
+	var offline bool
+	cmd := &cobra.Command{
 		Use:   "diag",
-		Short: "Validate credentials and API connectivity",
-		Long:  "Checks that all required credentials are present and that the API endpoints are reachable.",
+		Short: "Validate credentials and API connectivity (real, read-only API calls)",
+		Long: `Checks that credentials exist AND work by calling the APIs (read-only):
+
+  asc_key / play_key / asc_analytics_key   key files exist
+  asc_api    signs a JWT and calls GET /v1/apps?limit=1 on App Store Connect
+  play_auth  fetches a Google OAuth token for the service account
+  play_api   opens and discards a Play edit for one app (--app, default: first
+             configured app with a Play package) - the permission releases need
+  firebase_project, server, journal        configuration / proxy / journal dir
+
+Each check reports its own verdict, the error code and the fix. --offline
+skips the network checks. Exit 0 when nothing failed; otherwise the error is
+DIAG_CHECKS_FAILED (exit 5, or 4 when a failing check is an auth problem).`,
+		Example: `  appctl diag
+  appctl diag --app venus -o json
+  appctl diag --offline`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			creds := config.Load()
 			var checks []diagCheck
-			pass, warn, fail := 0, 0, 0
-
-			// ASC key file
-			if _, err := os.Stat(creds.ASCKeyFile); err == nil {
-				checks = append(checks, diagCheck{"asc_key", "pass", creds.ASCKeyFile, ""})
-				pass++
-			} else {
-				checks = append(checks, diagCheck{"asc_key", "fail", creds.ASCKeyFile,
-					"Set ASC_KEY_FILE env var to path of your .p8 key"})
-				fail++
+			add := func(c diagCheck) { checks = append(checks, c) }
+			timed := func(name string, fn func() diagCheck) {
+				start := time.Now()
+				c := fn()
+				c.Name, c.Network = name, true
+				c.DurationMS = time.Since(start).Milliseconds()
+				add(c)
 			}
-
-			// Play service account
-			if _, err := os.Stat(creds.PlayKeyFile); err == nil {
-				checks = append(checks, diagCheck{"play_key", "pass", creds.PlayKeyFile, ""})
-				pass++
-			} else {
-				checks = append(checks, diagCheck{"play_key", "fail", creds.PlayKeyFile,
-					"Set PLAY_KEY_FILE env var to path of your service account JSON"})
-				fail++
-			}
-
-			// Firebase project ID
-			if creds.FirebaseProjectID != "" {
-				checks = append(checks, diagCheck{"firebase_project", "pass", creds.FirebaseProjectID, ""})
-				pass++
-			} else {
-				checks = append(checks, diagCheck{"firebase_project", "warn", "(not set)",
-					"Set FIREBASE_PROJECT_ID for firebase metrics/crashes commands"})
-				warn++
-			}
-
-			// appctl-server (optional)
-			if serverAddr != "" {
-				_, err := exec.Command("curl", "-sf", serverAddr+"/healthz").Output()
+			fromErr := func(err error, store, okDetail, fix string) diagCheck {
 				if err == nil {
-					checks = append(checks, diagCheck{"server", "pass", serverAddr, ""})
-					pass++
+					return diagCheck{Verdict: "pass", Detail: okDetail}
+				}
+				e := apperr.Classify(err, store, map[string]string{"app": appFlag})
+				f := fix
+				if e.Hint != "" {
+					f = e.Hint
+				}
+				return diagCheck{Verdict: "fail", Detail: trim(oneLine(e.Message, 200), 200), Fix: f, ErrorCode: e.Code}
+			}
+
+			// Key files.
+			if _, err := os.Stat(creds.ASCKeyFile); err == nil {
+				add(diagCheck{Name: "asc_key", Verdict: "pass", Detail: creds.ASCKeyFile})
+			} else {
+				add(diagCheck{Name: "asc_key", Verdict: "fail", Detail: creds.ASCKeyFile, ErrorCode: apperr.CodeMissingCredentials,
+					Fix: "Set ASC_KEY_FILE env var to path of your .p8 key"})
+			}
+			if _, err := os.Stat(creds.PlayKeyFile); err == nil {
+				add(diagCheck{Name: "play_key", Verdict: "pass", Detail: creds.PlayKeyFile})
+			} else {
+				add(diagCheck{Name: "play_key", Verdict: "fail", Detail: creds.PlayKeyFile, ErrorCode: apperr.CodeMissingCredentials,
+					Fix: "Set PLAY_KEY_FILE env var to path of your service account JSON"})
+			}
+
+			// Real API calls.
+			if offline {
+				add(diagCheck{Name: "asc_api", Verdict: "warn", Detail: "skipped (--offline)"})
+				add(diagCheck{Name: "play_auth", Verdict: "warn", Detail: "skipped (--offline)"})
+				add(diagCheck{Name: "play_api", Verdict: "warn", Detail: "skipped (--offline)"})
+			} else {
+				timed("asc_api", func() diagCheck {
+					n, err := diagASCPing()
+					return fromErr(err, "apple", fmt.Sprintf("JWT accepted; GET /v1/apps?limit=1 returned %d app(s) (key id %s)", n, creds.ASCKeyID), "Run `appctl errors --match` with the message")
+				})
+				timed("play_auth", func() diagCheck {
+					return fromErr(diagPlayPing(context.Background(), ""), "google", "OAuth token obtained for the service account", "Check PLAY_KEY_FILE")
+				})
+				pkg, alias := diagPlayTarget(appFlag)
+				if pkg == "" {
+					add(diagCheck{Name: "play_api", Verdict: "warn", Detail: "no app with a Play package to test; pass --app"})
 				} else {
-					checks = append(checks, diagCheck{"server", "fail", serverAddr,
-						"appctl-server not reachable at " + serverAddr})
-					fail++
+					timed("play_api", func() diagCheck {
+						ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+						defer cancel()
+						c := fromErr(diagPlayPing(ctx, pkg), "google", fmt.Sprintf("opened and discarded an edit for %s (%s)", alias, pkg), "Check the service account's per-app permission in Play Console")
+						return c
+					})
+				}
+			}
+
+			// Configuration.
+			if creds.FirebaseProjectID != "" {
+				add(diagCheck{Name: "firebase_project", Verdict: "pass", Detail: creds.FirebaseProjectID})
+			} else {
+				add(diagCheck{Name: "firebase_project", Verdict: "warn", Detail: "(not set)",
+					Fix: "Set FIREBASE_PROJECT_ID for firebase metrics/crashes commands"})
+			}
+			if serverAddr != "" {
+				if offline {
+					add(diagCheck{Name: "server", Verdict: "warn", Detail: "skipped (--offline)"})
+				} else {
+					timed("server", func() diagCheck {
+						if err := diagServerPing(serverAddr); err != nil {
+							return diagCheck{Verdict: "fail", Detail: serverAddr, ErrorCode: apperr.CodeServerUnreachable,
+								Fix: "appctl-server not reachable at " + serverAddr}
+						}
+						return diagCheck{Verdict: "pass", Detail: serverAddr}
+					})
 				}
 			} else {
-				checks = append(checks, diagCheck{"server", "warn", "(not configured)",
-					"Pass --server http://host:port to proxy through appctl-server"})
-				warn++
+				add(diagCheck{Name: "server", Verdict: "warn", Detail: "(not configured)",
+					Fix: "Pass --server http://host:port to proxy through appctl-server"})
 			}
-
-			// Analytics key (optional)
-			analyticsKeyFile := creds.ASCAnalyticsKeyFile
-			if _, err := os.Stat(analyticsKeyFile); err == nil {
-				checks = append(checks, diagCheck{"asc_analytics_key", "pass",
-					filepath.Base(analyticsKeyFile), ""})
-				pass++
+			if _, err := os.Stat(creds.ASCAnalyticsKeyFile); err == nil {
+				add(diagCheck{Name: "asc_analytics_key", Verdict: "pass", Detail: filepath.Base(creds.ASCAnalyticsKeyFile)})
 			} else {
-				checks = append(checks, diagCheck{"asc_analytics_key", "warn",
-					"(not found)", "Optional: set ASC_ANALYTICS_KEY_FILE for richer installs data"})
-				warn++
+				add(diagCheck{Name: "asc_analytics_key", Verdict: "warn", Detail: "(not found)",
+					Fix: "Optional: set ASC_ANALYTICS_KEY_FILE for richer installs data"})
+			}
+			if err := journal.Writable(); err != nil {
+				add(diagCheck{Name: "journal", Verdict: "warn", Detail: journal.Dir(), ErrorCode: apperr.CodeJournalUnavailable,
+					Fix: "Set APPCTL_HOME to a writable directory (journal writes failing never fail a command)"})
+			} else {
+				add(diagCheck{Name: "journal", Verdict: "pass", Detail: journal.Path()})
 			}
 
+			pass, warnN, fail := 0, 0, 0
+			var failing []string
+			authFail := false
+			for _, c := range checks {
+				switch c.Verdict {
+				case "pass":
+					pass++
+				case "warn":
+					warnN++
+					warn("DIAG_"+strings.ToUpper(c.Name), c.Name+": "+c.Detail)
+				case "fail":
+					fail++
+					failing = append(failing, c.Name)
+					if e := apperr.Lookup(c.ErrorCode); e != nil && (e.Category == apperr.CatAuth || e.Category == apperr.CatPermission) {
+						authFail = true
+					}
+				}
+			}
 			overall := "pass"
 			if fail > 0 {
 				overall = "fail"
-			} else if warn > 0 {
+			} else if warnN > 0 {
 				overall = "warn"
 			}
+			sort.Strings(failing)
+			result := diagResult{Command: "diag", Verdict: overall, Checks: checks,
+				Summary: map[string]int{"pass": pass, "warn": warnN, "fail": fail}}
 
-			result := diagResult{
-				Command: "diag",
-				Verdict: overall,
-				Checks:  checks,
-				Summary: map[string]int{"pass": pass, "warn": warn, "fail": fail},
-			}
-
-			return render(result, func() {
+			err := render(result, func() {
 				fmt.Println("appctl Diagnostics")
 				fmt.Println("──────────────────")
 				for _, c := range checks {
-					verdict := c.Verdict
+					code := ""
+					if c.ErrorCode != "" {
+						code = " [" + c.ErrorCode + "]"
+					}
+					fmt.Printf("  %-22s %-6s  %s%s\n", c.Name, c.Verdict, c.Detail, code)
 					if c.Fix != "" {
-						fmt.Printf("  %-22s %-6s  %s\n", c.Name, verdict, c.Detail)
 						fmt.Printf("  %-22s        Fix: %s\n", "", c.Fix)
-					} else {
-						fmt.Printf("  %-22s %-6s  %s\n", c.Name, verdict, c.Detail)
 					}
 				}
-				fmt.Printf("\n%d checks: %d pass, %d warn, %d fail\n",
-					pass+warn+fail, pass, warn, fail)
+				fmt.Printf("\n%d checks: %d pass, %d warn, %d fail\n", pass+warnN+fail, pass, warnN, fail)
 			})
+			if err != nil {
+				return err
+			}
+			if fail > 0 {
+				e := apperr.Newf(apperr.CodeDiagChecksFailed, "diag: %d of %d checks failed (%s)", fail, len(checks), strings.Join(failing, ", "))
+				e.Hint = "Apply the `fix` of each failing check in result.checks[] (" + strings.Join(failing, ", ") + "), then re-run `appctl diag`."
+				if authFail {
+					e.Category, e.ExitCode = apperr.CatAuth, apperr.ExitAuth
+				}
+				return e
+			}
+			return nil
 		},
 	}
+	cmd.Flags().StringVar(&appFlag, "app", "", "App alias whose Play package is used for the play_api check")
+	cmd.Flags().BoolVar(&offline, "offline", false, "Skip the network checks (files and configuration only)")
+	return cmd
 }
 
-func newCheatsheetCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "cheatsheet",
-		Short: "Quick reference for all appctl commands",
-		Run: func(cmd *cobra.Command, args []string) {
-			fmt.Print(appctlCheatsheet)
-		},
+// diagPlayTarget picks the Play package for the access check.
+func diagPlayTarget(alias string) (pkg, name string) {
+	if alias != "" {
+		if _, app, err := resolveAppRef(alias); err == nil {
+			return app.PlayPackage, alias
+		}
+		return "", alias
 	}
+	aliases := make([]string, 0, len(config.Apps))
+	for a, app := range config.Apps {
+		if app.PlayPackage != "" {
+			aliases = append(aliases, a)
+		}
+	}
+	sort.Strings(aliases)
+	if len(aliases) == 0 {
+		return "", ""
+	}
+	return config.Apps[aliases[0]].PlayPackage, aliases[0]
 }
-
-const appctlCheatsheet = `# appctl cheatsheet
-
-## Apps
-appctl apps                        List all configured apps
-appctl apps --output json          Machine-readable app list
-
-## Store data
-appctl versions --app iss-spotter  App Store versions
-appctl builds   --app iss-spotter  TestFlight builds
-appctl tracks   --app iss-spotter  Play release tracks
-appctl reviews  --app iss-spotter  Recent reviews (iOS + Android)
-appctl installs --app iss-spotter  Install and download stats
-
-## Release (mutating commands are dry unless --yes)
-appctl upload --store google --app venus --file app.aab --track internal [--yes]
-appctl upload --store apple --file App.ipa [--validate-only] [--yes]
-appctl builds wait venus --version 2.4.0 --build 17
-appctl submit venus --version 2.4.0 --build 17 --whats-new-file notes.txt [--yes]
-appctl promote --app venus --from internal --to alpha [--yes]
-appctl rollout set|halt|complete --app venus --track production [--percentage 10] [--yes]
-appctl release status venus     Live + pending version per store
-
-## IAP / Subscriptions
-appctl iap            --app iss-spotter  One-time products
-appctl subscriptions  --app iss-spotter  Subscription groups
-appctl testflight     --app iss-spotter  Beta groups and testers
-
-## Reports
-appctl reports --app iss-spotter --type sales
-appctl reports --app iss-spotter --type earnings
-
-## Firebase (requires FIREBASE_PROJECT_ID + service account)
-appctl firebase metrics  --app iss-spotter          DAU, MAU, crash-free, ARPU
-appctl firebase crashes  --app iss-spotter --days 7 Top crash issues
-appctl firebase revenue  --app iss-spotter          Revenue breakdown
-
-## Output
---output json    Machine-readable JSON with schema_version envelope
---output table   Human-readable table (default)
---no-header      Suppress table header row
-
-## Proxy
---server http://host:8080   Route all requests through appctl-server
-
-## Diagnostics
-appctl diag      Check credentials and connectivity
-appctl help <command>        Detailed help for any command
-
-## Exit codes
-0 = success  1 = failure  2 = usage error
-`

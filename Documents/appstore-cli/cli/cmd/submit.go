@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/dallaslabs/appctl/core/asc"
+	"github.com/dallaslabs/appctl/core/envelope"
+	"github.com/dallaslabs/appctl/core/journal"
 	"github.com/spf13/cobra"
 )
 
@@ -43,6 +45,11 @@ its own reasons if something is missing.`,
 			if err := noServer("submit"); err != nil {
 				return die(err)
 			}
+			if yes && !dryRun {
+				setMode(envelope.ModeApplied)
+			} else {
+				setMode(envelope.ModeDryRun)
+			}
 			if version == "" || build == "" {
 				return die(fmt.Errorf("--version and --build are required"))
 			}
@@ -65,6 +72,7 @@ its own reasons if something is missing.`,
 			case len([]rune(text)) > maxWhatsNewChars:
 				return die(fmt.Errorf("What's New is %d characters; App Store Connect allows %d", len([]rune(text)), maxWhatsNewChars))
 			}
+			setStore("apple")
 			client := newASCClient()
 			plan, err := client.PlanSubmit(asc.SubmitOptions{
 				AppID: app.ASCAppID, Platform: platform, Version: version, BuildNumber: build,
@@ -74,13 +82,30 @@ its own reasons if something is missing.`,
 			if err != nil {
 				return die(err)
 			}
+			recordUpstream(func(u *journal.Upstream) {
+				u.ASCVersionID, u.ASCBuildID = plan.VersionID, plan.BuildID
+				u.SubmissionState = plan.VersionState
+			})
 			if dryRun || !yes {
+				markNeedsYes(yes, dryRun)
+				setMode(envelope.ModeDryRun)
 				return render(releaseOutput{Action: "submit", Store: "apple", App: alias, Mode: "dry-run",
 					Summary: fmt.Sprintf("plan for %s %s build %s (nothing changed; add --yes to run)", alias, version, build), Details: plan},
 					func() { printSubmitPlan("DRY RUN", alias, plan) })
 			}
+			setMode(envelope.ModeApplied)
 			if err := client.ExecuteSubmit(plan); err != nil {
+				// The plan shows which steps were completed before the failure.
+				cur.result, cur.hasResult = releaseOutput{Action: "submit", Store: "apple", App: alias, Mode: "failed",
+					Summary: fmt.Sprintf("submit of %s %s build %s stopped at a failing step; steps marked done were applied", alias, version, build), Details: plan}, true
+				note("submit failed part-way; see result.details.steps for which steps were done")
 				return die(err)
+			}
+			recordUpstream(func(u *journal.Upstream) { u.ReviewSubmissionID = plan.SubmissionID() })
+			if id := plan.SubmissionID(); id != "" {
+				if state, err := client.ReviewSubmissionState(id); err == nil && state != "" {
+					recordUpstream(func(u *journal.Upstream) { u.SubmissionState = state })
+				}
 			}
 			return render(releaseOutput{Action: "submit", Store: "apple", App: alias, Mode: "submitted",
 				Summary: fmt.Sprintf("submitted %s %s build %s for review", alias, version, build), Details: plan},

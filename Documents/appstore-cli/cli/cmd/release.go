@@ -31,8 +31,10 @@ func releaseApple(alias string, app config.App) []ReleaseRow {
 	client := newASCClient()
 	refs, err := client.FindVersions(app.ASCAppID)
 	if err != nil {
+		rowFailed(err, "apple", alias)
 		return []ReleaseRow{{App: alias, Store: "app-store", Kind: "live", Note: "App Store Connect: " + oneLine(err.Error(), 90)}}
 	}
+	rowOK()
 	var rows []ReleaseRow
 	liveSeen := false
 	for _, ref := range refs {
@@ -67,12 +69,15 @@ func releaseApple(alias string, app config.App) []ReleaseRow {
 func releasePlay(alias string, app config.App) []ReleaseRow {
 	client, err := newPlayClient()
 	if err != nil {
+		rowFailed(err, "google", alias)
 		return []ReleaseRow{{App: alias, Store: "google-play", Kind: "live", Note: "Play client: " + oneLine(err.Error(), 90)}}
 	}
 	tracks, err := client.ListTracks(app.PlayPackage)
 	if err != nil {
+		rowFailed(err, "google", alias)
 		return []ReleaseRow{{App: alias, Store: "google-play", Kind: "live", Note: "Play API: " + oneLine(err.Error(), 90)}}
 	}
+	rowOK()
 	var rows []ReleaseRow
 	liveSeen := false
 	for _, t := range tracks {

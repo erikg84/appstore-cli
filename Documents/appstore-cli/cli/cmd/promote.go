@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/dallaslabs/appctl/core/apperr"
+	"github.com/dallaslabs/appctl/core/journal"
 	"github.com/dallaslabs/appctl/core/play"
 	"github.com/spf13/cobra"
 )
@@ -34,6 +36,7 @@ rollout is refused.`,
 			if err := requireGoogle(storeFlag, "promote"); err != nil {
 				return die(err)
 			}
+			setMode(attemptMode(yes, dryRun))
 			if app == "" || from == "" || to == "" {
 				return die(fmt.Errorf("--app, --from and --to are required"))
 			}
@@ -47,8 +50,16 @@ rollout is refused.`,
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout(timeout))
 			defer cancel()
+			setStore("google")
+			markNeedsYes(yes, dryRun)
 			report, err := client.PromoteRelease(ctx, play.PromoteOptions{Package: pkg, From: from, To: to, Status: status, Commit: yes && !dryRun})
+			if report != nil {
+				recordUpstream(func(u *journal.Upstream) {
+					u.PlayEditID, u.VersionCodes, u.Track, u.ReleaseStatus = report.EditID, report.VersionCodes, report.To, report.Status
+				})
+			}
 			if err != nil {
+				setMode(attemptMode(yes, dryRun))
 				return die(err)
 			}
 			plan := fmt.Sprintf("%s: copy release %q %v from %s to %s as %s", alias, report.ReleaseName, report.VersionCodes, from, to, report.Status)
@@ -80,7 +91,7 @@ func requireGoogle(storeFlag, what string) error {
 		return err
 	}
 	if name == "apple" {
-		return fmt.Errorf("%s only applies to Google Play tracks; for the App Store use `appctl submit` (phased release is set there)", what)
+		return apperr.Usage("%s only applies to Google Play tracks; for the App Store use `appctl submit` (phased release is set there)", what)
 	}
 	return nil
 }

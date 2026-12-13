@@ -9,6 +9,8 @@ import (
 
 	"github.com/dallaslabs/appctl/core/altool"
 	"github.com/dallaslabs/appctl/core/config"
+	"github.com/dallaslabs/appctl/core/envelope"
+	"github.com/dallaslabs/appctl/core/journal"
 	"github.com/dallaslabs/appctl/core/play"
 	"github.com/spf13/cobra"
 )
@@ -72,7 +74,14 @@ use 'appctl builds wait' to wait for processing.`,
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout(timeout))
 			defer cancel()
+			setMode(attemptMode(yes, dryRun))
 			if storeName == "apple" {
+				switch {
+				case validateOnly:
+					setMode(envelope.ModeValidate)
+				case !yes || dryRun:
+					setMode(envelope.ModeDryRun)
+				}
 				return uploadApple(ctx, app, absFile, dryRun, yes, validateOnly)
 			}
 			return uploadGoogle(ctx, app, absFile, track, status, notes, notesFile, notesLang, dryRun, yes)
@@ -101,6 +110,7 @@ func uploadGoogle(ctx context.Context, appRef, file, track, status, notes, notes
 	if err != nil {
 		return die(err)
 	}
+	setStore("google")
 	text, err := loadText(notes, notesFile, "notes", "notes-file")
 	if err != nil {
 		return die(err)
@@ -110,6 +120,8 @@ func uploadGoogle(ctx context.Context, appRef, file, track, status, notes, notes
 	if err != nil {
 		return die(err)
 	}
+	recordAAB(file, info)
+	recordUpstream(func(u *journal.Upstream) { u.Track, u.ReleaseStatus = resolved.Track, resolved.Status })
 	plan := fmt.Sprintf("upload %s (versionCode %d, versionName %q) of %s to %s as a %s release",
 		filepath.Base(file), info.VersionCode, info.VersionName, alias, resolved.Track, resolved.Status)
 	if dryRun {
@@ -121,8 +133,18 @@ func uploadGoogle(ctx context.Context, appRef, file, track, status, notes, notes
 	if err != nil {
 		return die(err)
 	}
+	markNeedsYes(yes, dryRun)
 	report, err := client.UploadBundle(ctx, opts)
+	if report != nil {
+		recordUpstream(func(u *journal.Upstream) {
+			u.PlayEditID = report.EditID
+			if report.VersionCode != 0 {
+				u.VersionCodes = []int64{report.VersionCode}
+			}
+		})
+	}
 	if err != nil {
+		setMode(attemptMode(yes, dryRun))
 		return die(err)
 	}
 	mode, summary := "not-committed", fmt.Sprintf("uploaded as versionCode %d and validated; the edit was deleted, nothing is live. Re-run with --yes to commit. Would have: %s", report.VersionCode, plan)
@@ -134,6 +156,8 @@ func uploadGoogle(ctx context.Context, appRef, file, track, status, notes, notes
 
 func uploadApple(ctx context.Context, appRef, file string, dryRun, yes, validateOnly bool) error {
 	label := ""
+	setStore("apple")
+	recordIPA(file)
 	if appRef != "" {
 		alias, app, err := resolveAppRef(appRef)
 		if err != nil {
@@ -148,6 +172,7 @@ func uploadApple(ctx context.Context, appRef, file string, dryRun, yes, validate
 	opts := altool.Options{File: file, KeyID: creds.ASCKeyID, IssuerID: creds.ASCIssuerID, KeyFile: creds.ASCKeyFile, Validate: validateOnly}
 	tuneAltool(&opts)
 	if dryRun || (!yes && !validateOnly) {
+		markNeedsYes(yes, dryRun)
 		plan, err := altool.Plan(ctx, opts)
 		if err != nil {
 			return die(err)
@@ -162,6 +187,15 @@ func uploadApple(ctx context.Context, appRef, file string, dryRun, yes, validate
 	}
 	res, err := altool.Run(ctx, opts)
 	if err != nil {
+		if validateOnly {
+			setMode(envelope.ModeValidate)
+		} else {
+			setMode(envelope.ModeApplied)
+		}
+		if res != nil && res.Output != "" {
+			// altool's own output is the evidence; the classifier reads it from the error text.
+			note("altool " + res.Action + " failed")
+		}
 		return die(err)
 	}
 	mode, summary := "uploaded", fmt.Sprintf("delivered %s to App Store Connect; next: appctl builds wait <app> --version V --build N", filepath.Base(file))

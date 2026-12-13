@@ -25,9 +25,11 @@ func publishedApple(alias string, app config.App) PublishedInfo {
 	info := PublishedInfo{App: alias, Store: "app-store"}
 	versions, err := ascClient().ListVersions(app.ASCAppID)
 	if err != nil {
+		rowFailed(err, "apple", alias)
 		info.Note = "App Store Connect: " + oneLine(err.Error(), 80)
 		return info
 	}
+	rowOK()
 	for _, v := range versions {
 		if v.State == "READY_FOR_SALE" {
 			info.Version, info.State = v.VersionString, v.State
@@ -54,14 +56,17 @@ func publishedPlay(alias string, app config.App) PublishedInfo {
 	info := PublishedInfo{App: alias, Store: "google-play"}
 	client, err := playClient()
 	if err != nil {
+		rowFailed(err, "google", alias)
 		info.Note = "Play client: " + oneLine(err.Error(), 80)
 		return info
 	}
 	tracks, err := client.ListTracks(app.PlayPackage)
 	if err != nil {
+		rowFailed(err, "google", alias)
 		info.Note = "Play API: " + oneLine(err.Error(), 80)
 		return info
 	}
+	rowOK()
 	for _, t := range tracks {
 		if t.Name != "production" {
 			continue
@@ -103,8 +108,8 @@ reported per row and never abort the rest.`,
   appctl published -o json`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if serverAddr != "" {
-				return die(fmt.Errorf("published does not support --server; run it directly"))
+			if err := noServer("published"); err != nil {
+				return die(err)
 			}
 			aliases := make([]string, 0, len(config.Apps))
 			if len(args) == 1 {

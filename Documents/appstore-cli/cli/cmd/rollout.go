@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/dallaslabs/appctl/core/journal"
 	"github.com/dallaslabs/appctl/core/play"
 	"github.com/spf13/cobra"
 )
@@ -39,6 +40,7 @@ unchanged. The edit is committed ONLY with --yes; without it (or with
 		Example: "  appctl rollout set --app venus --percentage 10 --yes",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			setMode(attemptMode(f.yes, f.dryRun))
 			if !cmd.Flags().Changed("percentage") {
 				return die(fmt.Errorf("--percentage is required"))
 			}
@@ -66,6 +68,7 @@ unchanged. The edit is committed ONLY with --yes; without it (or with
 }
 
 func runRollout(f *rolloutFlags, action string, fraction float64) error {
+	setMode(attemptMode(f.yes, f.dryRun))
 	if err := noServer("rollout"); err != nil {
 		return die(err)
 	}
@@ -85,10 +88,19 @@ func runRollout(f *rolloutFlags, action string, fraction float64) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout(f.timeout))
 	defer cancel()
+	setStore("google")
+	markNeedsYes(f.yes, f.dryRun)
 	report, err := client.ChangeRollout(ctx, play.RolloutOptions{Package: pkg, Track: f.track, Action: action, Fraction: fraction, Commit: f.yes && !f.dryRun})
+	if report != nil {
+		recordUpstream(func(u *journal.Upstream) {
+			u.PlayEditID, u.VersionCodes, u.Track, u.ReleaseStatus, u.RolloutFraction = report.EditID, report.VersionCodes, report.Track, report.ToStatus, report.UserFraction
+		})
+	}
 	if err != nil {
+		setMode(attemptMode(f.yes, f.dryRun))
 		return die(err)
 	}
+	note("rollout " + action)
 	change := fmt.Sprintf("%s: %s release %v on %s: %s -> %s", alias, action, report.VersionCodes, f.track, report.FromStatus, report.ToStatus)
 	if report.UserFraction != nil {
 		change += fmt.Sprintf(" at %.1f%%", *report.UserFraction*100)

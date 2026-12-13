@@ -4,8 +4,21 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/dallaslabs/appctl/core/apperr"
+	"github.com/dallaslabs/appctl/core/envelope"
+	"github.com/dallaslabs/appctl/core/journal"
 	"github.com/spf13/cobra"
 )
+
+// versionDeleteResult is the result of `versions delete`.
+type versionDeleteResult struct {
+	App      string `json:"app"`
+	Platform string `json:"platform"`
+	Version  string `json:"version"`
+	State    string `json:"state"`
+	Deleted  bool   `json:"deleted"`
+	Summary  string `json:"summary"`
+}
 
 // deletableVersionStates are the only states appctl will delete. These
 // versions were never submitted for review, so nothing has been released.
@@ -37,8 +50,13 @@ next release.`,
   appctl versions delete iss-spotter 7.0.0 --yes      # really delete`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if serverAddr != "" {
-				return die(fmt.Errorf("versions delete does not support --server; run it directly"))
+			if err := noServer("versions delete"); err != nil {
+				return die(err)
+			}
+			if yes {
+				setMode(envelope.ModeApplied)
+			} else {
+				setMode(envelope.ModeDryRun)
 			}
 			app, err := appByAlias(args[0])
 			if err != nil {
@@ -47,7 +65,8 @@ next release.`,
 			if err := requireASCID(app, args[0]); err != nil {
 				return die(err)
 			}
-			refs, err := ascClient().FindVersions(app.ASCAppID)
+			setStore("apple")
+			refs, err := newASCClient().FindVersions(app.ASCAppID)
 			if err != nil {
 				return die(err)
 			}
@@ -58,26 +77,31 @@ next release.`,
 				}
 			}
 			if len(matches) == 0 {
-				return die(fmt.Errorf("no version %q found for %s", args[1], args[0]))
+				return die(apperr.Newf(apperr.CodeVersionNotFound, "no version %q found for %s", args[1], args[0]))
 			}
 			if len(matches) > 1 {
-				return die(fmt.Errorf("version %q matches %d platforms; pass --platform (e.g. IOS)", args[1], len(matches)))
+				return die(apperr.Newf(apperr.CodeVersionAmbiguous, "version %q matches %d platforms; pass --platform (e.g. IOS)", args[1], len(matches)))
 			}
 			ref := refs[matches[0]]
+			recordUpstream(func(u *journal.Upstream) { u.ASCVersionID, u.SubmissionState = ref.ID, ref.State })
 			if !deletableVersionStates[ref.State] {
-				return die(fmt.Errorf("refusing to delete %s %s %s: state is %s (only PREPARE_FOR_SUBMISSION can be deleted)",
+				return die(apperr.Newf(apperr.CodeVersionDeleteState, "refusing to delete %s %s %s: state is %s (only PREPARE_FOR_SUBMISSION can be deleted)",
 					args[0], ref.Platform, ref.VersionString, ref.State))
 			}
+			res := versionDeleteResult{App: args[0], Platform: ref.Platform, Version: ref.VersionString, State: ref.State}
 			if !yes {
-				fmt.Printf("DRY RUN: would delete %s %s %s (state %s). Re-run with --yes to delete.\n",
-					args[0], ref.Platform, ref.VersionString, ref.State)
-				return nil
+				markNeedsYes(yes, false)
+				setMode(envelope.ModeDryRun)
+				res.Summary = fmt.Sprintf("would delete %s %s %s (state %s). Re-run with --yes to delete.", args[0], ref.Platform, ref.VersionString, ref.State)
+				return render(res, func() { fmt.Println("DRY RUN: " + res.Summary) })
 			}
-			if err := ascClient().DeleteVersion(ref.ID); err != nil {
+			setMode(envelope.ModeApplied)
+			if err := newASCClient().DeleteVersion(ref.ID); err != nil {
 				return die(err)
 			}
-			fmt.Printf("Deleted %s %s %s (was %s).\n", args[0], ref.Platform, ref.VersionString, ref.State)
-			return nil
+			res.Deleted = true
+			res.Summary = fmt.Sprintf("Deleted %s %s %s (was %s).", args[0], ref.Platform, ref.VersionString, ref.State)
+			return render(res, func() { fmt.Println(res.Summary) })
 		},
 	}
 	cmd.Flags().StringVar(&platform, "platform", "", "Platform to disambiguate (IOS, MAC_OS, TV_OS, VISION_OS)")

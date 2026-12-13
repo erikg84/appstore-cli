@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/dallaslabs/appctl/core/apperr"
 	"github.com/dallaslabs/appctl/core/config"
 	"github.com/dallaslabs/appctl/core/firebase"
 	"github.com/dallaslabs/appctl/core/store"
@@ -47,15 +48,14 @@ func newFirebaseMetricsCmd() *cobra.Command {
 				var result store.AppMetrics
 				if err := fetchServerJSON("/api/v1/firebase/metrics",
 					urlQuery("app", app, "days", fmt.Sprint(days)), &result); err != nil {
-					return failJSON("SERVER_ERROR", err.Error(), "Check appctl-server is running")
+					return err
 				}
 				return render(result, func() { printMetricsTable(result) })
 			}
 
 			appCfg, err := appByAlias(app)
 			if err != nil {
-				return failJSON("APP_NOT_FOUND", err.Error(),
-					"Run 'appctl apps' to see available app aliases")
+				return err
 			}
 
 			creds := config.Load()
@@ -66,14 +66,12 @@ func newFirebaseMetricsCmd() *cobra.Command {
 
 			client, err := firebase.NewClient(creds.PlayKeyFile, projectID)
 			if err != nil {
-				return failJSON("FIREBASE_AUTH_ERROR", err.Error(),
-					"Set FIREBASE_PROJECT_ID and ensure PLAY_KEY_FILE has Firebase Viewer role")
+				return apperr.Wrap(apperr.CodeFirebaseAuth, err)
 			}
 
 			metrics, err := client.GetMetrics(appCfg.GA4PropertyID, days)
 			if err != nil {
-				return failJSON("FIREBASE_API_ERROR", err.Error(),
-					"Ensure GA4_PROPERTY_ID is set for this app in config.go and service account has Analytics Viewer")
+				return apperr.Wrap(apperr.CodeFirebaseAPI, err)
 			}
 			metrics.AppID = appCfg.PlayPackage
 
@@ -113,14 +111,14 @@ func newFirebaseCrashesCmd() *cobra.Command {
 				var result store.CrashReport
 				if err := fetchServerJSON("/api/v1/firebase/crashes",
 					urlQuery("app", app, "days", fmt.Sprint(days)), &result); err != nil {
-					return failJSON("SERVER_ERROR", err.Error(), "Check appctl-server is running")
+					return err
 				}
 				return render(result, func() { printCrashTable(result) })
 			}
 
 			appCfg, err := appByAlias(app)
 			if err != nil {
-				return failJSON("APP_NOT_FOUND", err.Error(), "Run 'appctl apps' to see available aliases")
+				return err
 			}
 
 			creds := config.Load()
@@ -131,14 +129,12 @@ func newFirebaseCrashesCmd() *cobra.Command {
 
 			client, err := firebase.NewClient(creds.PlayKeyFile, projectID)
 			if err != nil {
-				return failJSON("FIREBASE_AUTH_ERROR", err.Error(),
-					"Set FIREBASE_PROJECT_ID and ensure service account has Firebase Crashlytics Viewer")
+				return apperr.Wrap(apperr.CodeFirebaseAuth, err)
 			}
 
 			report, err := client.GetCrashReport(appCfg.PlayPackage, days)
 			if err != nil {
-				return failJSON("CRASHLYTICS_ERROR", err.Error(),
-					"Ensure service account has Firebase Crashlytics Viewer role in GCP IAM")
+				return apperr.Wrap(apperr.CodeCrashlytics, err)
 			}
 			report.AppID = appCfg.PlayPackage
 
@@ -186,14 +182,14 @@ func newFirebaseRevenueCmd() *cobra.Command {
 				var result store.RevenueData
 				if err := fetchServerJSON("/api/v1/firebase/revenue",
 					urlQuery("app", app, "period", period), &result); err != nil {
-					return failJSON("SERVER_ERROR", err.Error(), "Check appctl-server is running")
+					return err
 				}
 				return render(result, func() { printRevenueTable(result) })
 			}
 
 			appCfg, err := appByAlias(app)
 			if err != nil {
-				return failJSON("APP_NOT_FOUND", err.Error(), "Run 'appctl apps' to see available aliases")
+				return err
 			}
 
 			// Revenue comes from Play reports (already implemented via existing play client)

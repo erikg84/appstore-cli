@@ -2,14 +2,15 @@ package cmd
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/dallaslabs/appctl/core/apperr"
 	"github.com/dallaslabs/appctl/core/asc"
 	"github.com/dallaslabs/appctl/core/config"
 	"github.com/dallaslabs/appctl/core/play"
@@ -21,16 +22,25 @@ type apiError struct {
 }
 
 func ascClient() *asc.Client {
+	if cur.store == "" {
+		setStore("apple")
+	}
 	creds := config.Load()
 	return asc.NewClient(creds.ASCKeyID, creds.ASCIssuerID, creds.ASCKeyFile)
 }
 
 func ascAnalyticsClient() *asc.Client {
+	if cur.store == "" {
+		setStore("apple")
+	}
 	creds := config.Load()
 	return asc.NewClient(creds.ASCAnalyticsKeyID, creds.ASCAnalyticsIssuerID, creds.ASCAnalyticsKeyFile)
 }
 
 func playClient() (*play.Client, error) {
+	if cur.store == "" {
+		setStore("google")
+	}
 	creds := config.Load()
 	return play.NewClient(creds.PlayKeyFile)
 }
@@ -42,8 +52,9 @@ func die(err error) error {
 func appByAlias(alias string) (config.App, error) {
 	app, ok := config.Apps[alias]
 	if !ok {
-		return config.App{}, fmt.Errorf("unknown app %q", alias)
+		return config.App{}, apperr.Newf(apperr.CodeUnknownApp, "unknown app %q (run `appctl apps` for the aliases)", alias)
 	}
+	setApp(alias)
 	return app, nil
 }
 
@@ -76,7 +87,7 @@ func normalizeStore(value string) (string, error) {
 	case "ios", "android", "both":
 		return value, nil
 	default:
-		return "", fmt.Errorf("invalid store %q (expected ios, android, or both)", value)
+		return "", apperr.Usage("invalid store %q (expected ios, android, or both)", value)
 	}
 }
 
@@ -88,60 +99,19 @@ func wantsAndroid(storeName string) bool {
 	return storeName == "android" || storeName == "both"
 }
 
-// envelope is the standard JSON response wrapper used when --output json.
-// All JSON output goes through this so the AppCtlAdapter can parse it uniformly.
-type envelope struct {
-	SchemaVersion string    `json:"schema_version"`
-	Verdict       string    `json:"verdict"` // "pass" or "fail"
-	Result        any       `json:"result,omitempty"`
-	Error         *cliError `json:"error,omitempty"`
-}
-
-type cliError struct {
-	Code       string `json:"code"`
-	Message    string `json:"message"`
-	Suggestion string `json:"suggestion,omitempty"`
-}
-
+// render stores the command's result for the central handler (which wraps it
+// in the v2 envelope for -o json) and, in table mode, prints the table.
 func render(value any, table func()) error {
+	cur.result, cur.hasResult = value, true
 	if outputFormat == "json" {
-		return printJSON(value)
+		return nil
 	}
 	table()
 	return nil
 }
 
-func printJSON(value any) error {
-	env := envelope{
-		SchemaVersion: "1",
-		Verdict:       "pass",
-		Result:        value,
-	}
-	data, err := json.MarshalIndent(env, "", "  ")
-	if err != nil {
-		return err
-	}
-	fmt.Println(string(data))
-	return nil
-}
-
-// failJSON writes a structured error envelope to stderr and returns a non-nil error.
-func failJSON(code, message, suggestion string) error {
-	if outputFormat == "json" {
-		env := envelope{
-			SchemaVersion: "1",
-			Verdict:       "fail",
-			Error: &cliError{
-				Code:       code,
-				Message:    message,
-				Suggestion: suggestion,
-			},
-		}
-		data, _ := json.MarshalIndent(env, "", "  ")
-		fmt.Println(string(data))
-	}
-	return fmt.Errorf("%s: %s", code, message)
-}
+// serverClient is the HTTP client used for --server proxy calls.
+var serverClient = &http.Client{Timeout: 60 * time.Second}
 
 func fetchServerJSON(path string, query url.Values, target any) error {
 	base := strings.TrimRight(serverAddr, "/")
@@ -150,18 +120,19 @@ func fetchServerJSON(path string, query url.Values, target any) error {
 		endpoint += "?" + query.Encode()
 	}
 
-	resp, err := http.Get(endpoint)
+	resp, err := serverClient.Get(endpoint)
 	if err != nil {
-		return err
+		return apperr.Wrap(apperr.CodeServerUnreachable, fmt.Errorf("appctl-server unreachable at %s: %w", base, err))
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 300 {
 		var apiErr apiError
+		msg := fmt.Sprintf("appctl-server returned %s", resp.Status)
 		if err := json.NewDecoder(resp.Body).Decode(&apiErr); err == nil && apiErr.Error != "" {
-			return errors.New(apiErr.Error)
+			msg += ": " + apiErr.Error
 		}
-		return fmt.Errorf("server returned %s", resp.Status)
+		return apperr.New(apperr.CodeServerError, msg).WithUpstream(&apperr.Upstream{Store: "server", HTTPStatus: resp.StatusCode, Detail: apiErr.Error})
 	}
 	return json.NewDecoder(resp.Body).Decode(target)
 }
@@ -192,7 +163,7 @@ func listPlayUsers() ([]store.AppUser, error) {
 // (for example Android-only apps) instead of calling the API with an empty id.
 func requireASCID(app config.App, alias string) error {
 	if app.ASCAppID == "" {
-		return fmt.Errorf("app %q has no App Store Connect ID (Android-only?); this command needs an iOS app", alias)
+		return apperr.Newf(apperr.CodeNoASCID, "app %q has no App Store Connect ID (Android-only?); this command needs an iOS app", alias)
 	}
 	return nil
 }
