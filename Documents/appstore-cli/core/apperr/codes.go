@@ -27,6 +27,13 @@ const (
 	CodeVersionNotEditable  = "VERSION_NOT_EDITABLE"
 	CodeNotesTooLong        = "NOTES_TOO_LONG"
 	CodeJournalUnavailable  = "JOURNAL_UNAVAILABLE"
+	CodeErrorCodeNotFound   = "ERROR_CODE_NOT_FOUND"
+	CodePlaybookNotFound    = "PLAYBOOK_NOT_FOUND"
+
+	// Firebase
+	CodeFirebaseAuth = "FIREBASE_AUTH_ERROR"
+	CodeFirebaseAPI  = "FIREBASE_API_ERROR"
+	CodeCrashlytics  = "CRASHLYTICS_ERROR"
 
 	// Google Play
 	CodePlayWrongSigningKey   = "PLAY_WRONG_SIGNING_KEY"

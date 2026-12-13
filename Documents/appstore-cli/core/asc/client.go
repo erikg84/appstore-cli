@@ -357,3 +357,15 @@ func jsonUnmarshal(body []byte, target any) error {
 	dec.UseNumber()
 	return dec.Decode(target)
 }
+
+// Ping signs a JWT and performs one read-only call (GET /v1/apps?limit=1) to
+// prove the credentials work. It returns the number of apps on the first page.
+func (c *Client) Ping() (int, error) {
+	var payload map[string]any
+	q := url.Values{}
+	q.Set("limit", "1")
+	if err := c.getJSON("/v1/apps", q, &payload); err != nil {
+		return 0, err
+	}
+	return len(dataItems(payload)), nil
+}

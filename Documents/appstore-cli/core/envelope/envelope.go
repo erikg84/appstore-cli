@@ -3,6 +3,7 @@
 package envelope
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -63,16 +64,29 @@ func (e Envelope) Marshal() []byte {
 	if e.Warnings == nil {
 		e.Warnings = []Warning{}
 	}
-	data, err := json.MarshalIndent(e, "", "  ")
+	data, err := encode(e)
 	if err != nil {
 		// A result that cannot be encoded must not hide the run: degrade to a
 		// failure envelope that says why.
 		e.Result = nil
 		e.Verdict = Fail
 		e.Error = apperr.New(apperr.CodeUnknownError, "result could not be encoded as JSON: "+err.Error())
-		data, _ = json.MarshalIndent(e, "", "  ")
+		data, _ = encode(e)
 	}
-	return append(data, '\n')
+	return data
+}
+
+// encode renders indented JSON without HTML escaping (commands like
+// `keytool ... <path>` stay readable) and with a trailing newline.
+func encode(e Envelope) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(e); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 // NewRunID returns a sortable unique id: UTC timestamp plus 4 random bytes.

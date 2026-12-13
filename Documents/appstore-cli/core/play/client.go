@@ -204,3 +204,22 @@ func formatTimestamp(ts *androidpublisher.Timestamp) string {
 	}
 	return time.Unix(ts.Seconds, ts.Nanos).UTC().Format(time.RFC3339)
 }
+
+// Ping verifies authentication (fetches an access token) and, when pkg is
+// not empty, that the service account can open and discard an edit for that
+// package (the permission every release command needs). Nothing is changed.
+func (c *Client) Ping(ctx context.Context, pkg string) error {
+	if c.tokenSource != nil {
+		if _, err := c.tokenSource.Token(); err != nil {
+			return err
+		}
+	}
+	if pkg == "" {
+		return nil
+	}
+	edit, err := c.service.Edits.Insert(pkg, &androidpublisher.AppEdit{}).Context(ctx).Do()
+	if err != nil {
+		return err
+	}
+	return c.service.Edits.Delete(pkg, edit.Id).Context(ctx).Do()
+}

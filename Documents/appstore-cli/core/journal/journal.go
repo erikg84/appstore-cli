@@ -306,3 +306,18 @@ func ParseSince(s string, now time.Time) (time.Time, error) {
 	}
 	return time.Time{}, fmt.Errorf("cannot parse --since %q (use 24h, 7d, 2026-12-01 or RFC3339)", s)
 }
+
+// Writable reports whether the journal directory can be created and locked
+// (used by `appctl diag`). It writes nothing to journal.jsonl.
+func Writable() error {
+	dir := Dir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	unlock, err := lockFile(filepath.Join(dir, "journal.lock"))
+	if err != nil {
+		return err
+	}
+	unlock()
+	return nil
+}

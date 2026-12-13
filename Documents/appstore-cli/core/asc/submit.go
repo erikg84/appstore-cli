@@ -300,6 +300,12 @@ func (c *Client) PlanSubmit(o SubmitOptions) (*SubmitPlan, error) {
 // failure. It performs real App Store Connect mutations.
 func (c *Client) ExecuteSubmit(plan *SubmitPlan) error {
 	st := plan.state
+	defer func() { // keep ids learned so far, also when a later step fails
+		plan.state = st
+		if st.versionID != "" {
+			plan.VersionID = st.versionID
+		}
+	}()
 	for i, run := range plan.runs {
 		if err := run(&st); err != nil {
 			return fmt.Errorf("step %d (%s) failed: %w", i+1, plan.Steps[i].Action, err)
@@ -405,4 +411,21 @@ func (c *Client) openSubmission(appID, platform, versionID string) (id string, i
 		}
 	}
 	return id, false, nil
+}
+
+// SubmissionID returns the review submission id once ExecuteSubmit created or
+// reused one ("" before that).
+func (p *SubmitPlan) SubmissionID() string { return p.state.submissionID }
+
+// ReviewSubmissionState reads the current state of a review submission
+// (read-only), e.g. WAITING_FOR_REVIEW.
+func (c *Client) ReviewSubmissionState(id string) (string, error) {
+	var payload map[string]any
+	if err := c.getJSON("/v1/reviewSubmissions/"+url.PathEscape(id), nil, &payload); err != nil {
+		return "", err
+	}
+	if data, ok := payload["data"].(map[string]any); ok {
+		return str(attrs(data), "state"), nil
+	}
+	return "", nil
 }
