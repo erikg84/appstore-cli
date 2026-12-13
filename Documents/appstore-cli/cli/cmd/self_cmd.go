@@ -217,6 +217,9 @@ func runSelf(kind string, hosts []string, src, version, outDir string, yes, dryR
 	} else {
 		setMode(envelope.ModeDryRun)
 	}
+	if src == "" {
+		src = selfSrcDefault()
+	}
 	if kind == "install" && src == "" {
 		return die(apperr.Usage("cannot find the appctl source: pass --src <dir with main.go> or set APPCTL_SRC"))
 	}
@@ -280,7 +283,7 @@ func newSelfCmd() *cobra.Command {
 		fl := c.Flags()
 		fl.StringVar(&hosts, "hosts", "", "Comma-separated ssh aliases, or all ("+strings.Join(fleetHosts, ",")+")")
 		fl.StringVar(&hosts, "host", "", "Alias of --hosts for a single host")
-		fl.StringVar(&src, "src", selfSrcDefault(), "appctl cli module directory to build from (default: found from the cwd or $APPCTL_SRC)")
+		fl.StringVar(&src, "src", "", "appctl cli module directory to build from (default: found from the cwd or $APPCTL_SRC)")
 		fl.StringVar(&outDir, "out", "", "Directory for cross-built binaries (default: a temp dir)")
 		fl.BoolVar(&yes, "yes", false, "Apply (default: print the plan)")
 		fl.BoolVar(&dryRun, "dry-run", false, "Print the plan only")

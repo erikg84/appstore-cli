@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -164,6 +167,9 @@ func runProjectChecks(alias string, app config.App, probe bool) projectCheckResu
 			pass("android.sdk", "Android SDK located", nil)
 		}
 		checkKeystore(alias, a, add, pass, fail, warnc)
+		for _, st := range staleDocKeystorePaths(repo, p) {
+			warnc("android.keystore_doc", fmt.Sprintf("%s documents a keystore path that does not exist here: %s", st.File, st.Path), "update the doc to the real location: "+firstOr([]string{a.Keystore.Path}, "see appctl keystore find "+alias))
+		}
 	} else {
 		skip("android.*", "app has no Android profile")
 	}
@@ -207,6 +213,7 @@ func runProjectChecks(alias string, app config.App, probe bool) projectCheckResu
 	} else {
 		skip("ios.*", "app has no iOS profile")
 	}
+	checkTools(p, pass, warnc, fail)
 	if p.Changelog != "" {
 		if _, err := os.Stat(filepath.Join(repo, p.Changelog)); err != nil {
 			warnc("notes.changelog", "CHANGELOG not found: "+p.Changelog, "appctl project set "+alias+" --changelog <path> --yes")
@@ -222,7 +229,81 @@ func runProjectChecks(alias string, app config.App, probe bool) projectCheckResu
 
 var journalDirFn = journal.Dir
 
+func expandHome(p string) string { return config.ExpandHome(p) }
+
+type staleDoc struct{ File, Path string }
+
+var docKeystoreRe = regexp.MustCompile(`(?:~|/)[^\s"'` + "`" + `)(<>|]*\.(?:jks|keystore|p12)`)
+
+// staleDocKeystorePaths finds keystore paths written in the repo's markdown docs that do not exist on this host.
+func staleDocKeystorePaths(repo string, p config.Profile) []staleDoc {
+	var out []staleDoc
+	seen := map[string]bool{}
+	files, _ := filepath.Glob(filepath.Join(repo, "*.md"))
+	more, _ := filepath.Glob(filepath.Join(repo, "docs", "*.md"))
+	for _, f := range append(files, more...) {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		for _, m := range docKeystoreRe.FindAllString(string(raw), -1) {
+			full := expandHome(m)
+			if _, err := os.Stat(full); err != nil && !seen[m] {
+				seen[m] = true
+				rel, _ := filepath.Rel(repo, f)
+				out = append(out, staleDoc{File: rel, Path: m})
+			}
+		}
+	}
+	if len(out) > 5 {
+		out = out[:5]
+	}
+	return out
+}
+
+type toolReq struct {
+	name, install string
+	needs         func(config.Profile) bool
+}
+
+// checkTools reports missing helper tools with the install command. appctl depends on none of gh/git hosting CLIs.
+func checkTools(p config.Profile, pass func(string, string, map[string]any), warnc func(string, string, string), fail func(string, string, string, string, map[string]any)) {
+	reqs := []toolReq{
+		{"git", "xcode-select --install", func(config.Profile) bool { return true }},
+		{"java", "brew install --cask temurin", func(p config.Profile) bool { return p.Android != nil }},
+		{"keytool", "brew install --cask temurin   (keytool ships with the JDK)", func(p config.Profile) bool { return p.Android != nil }},
+		{"xcodebuild", "install Xcode from the App Store, then: sudo xcode-select -s /Applications/Xcode.app", func(p config.Profile) bool { return p.IOS != nil && runtime.GOOS == "darwin" }},
+		{"ssh", "install OpenSSH client", func(p config.Profile) bool { return p.IOS != nil }},
+	}
+	var missing []string
+	var fixes []string
+	for _, r := range reqs {
+		if !r.needs(p) {
+			continue
+		}
+		if _, err := exec.LookPath(r.name); err != nil {
+			missing = append(missing, r.name)
+			fixes = append(fixes, r.name+": "+r.install)
+		}
+	}
+	if len(missing) > 0 {
+		warnc("tools.missing", "missing helper tools: "+strings.Join(missing, ", "), strings.Join(fixes, "; "))
+	} else {
+		pass("tools.present", "git/java/keytool/xcodebuild present as needed (gh is never required: appctl talks to git remotes directly)", nil)
+	}
+}
+
 func androidSDK(repo string) string {
+	if h, err := os.UserHomeDir(); err == nil {
+		defer func() {}()
+		if st, err := os.Stat(filepath.Join(h, "Library", "Android", "sdk")); err == nil && st.IsDir() {
+			if os.Getenv("ANDROID_HOME") == "" && os.Getenv("ANDROID_SDK_ROOT") == "" {
+				if raw, err := os.ReadFile(filepath.Join(repo, "local.properties")); err != nil || !strings.Contains(string(raw), "sdk.dir") {
+					return filepath.Join(h, "Library", "Android", "sdk")
+				}
+			}
+		}
+	}
 	for _, e := range []string{"ANDROID_HOME", "ANDROID_SDK_ROOT"} {
 		if v := os.Getenv(e); v != "" {
 			return v
@@ -249,6 +330,12 @@ func checkKeystore(alias string, a *config.AndroidProfile, add func(projectCheck
 	k := a.Keystore
 	path, cands := locateKeystore(k)
 	exp := keystore.NormalizeSHA1(k.ExpectedSHA1)
+	if exp == "" {
+		if v, from := expectedUploadSHA1(alias, k); v != "" {
+			exp = v
+			add(projectCheck{Name: "android.expected_sha1", Verdict: "pass", Summary: "expected upload key SHA1 seeded from " + from, Fix: fmt.Sprintf("appctl project set %s --expected-sha1 %s --yes   (to pin it in the profile)", alias, v)})
+		}
+	}
 	if path == "" {
 		fail("android.keystore", "no keystore file found for "+alias, "appctl keystore find "+alias+" --hosts mac-studio", apperr.CodeKeystoreNotFound, map[string]any{"expected_sha1": exp, "searched": keystore.DefaultSearchDirs(userHome())})
 		return
@@ -260,6 +347,9 @@ func checkKeystore(alias string, a *config.AndroidProfile, add func(projectCheck
 		return
 	}
 	ev := map[string]any{"path": path, "alias": res.Alias, "sha1": res.SHA1, "expected_sha1": exp}
+	if exp != "" && k.Path != "" && path != "" && expandHome(k.Path) != path {
+		warnc("android.keystore_path", fmt.Sprintf("profile path %s is stale: the keystore was found at %s", k.Path, path), fmt.Sprintf("appctl project check %s --record   (writes the found path into the profile)", alias))
+	}
 	switch {
 	case err != nil:
 		warnc("android.keystore", "keystore is not JKS ("+err.Error()+"); fingerprint check skipped", "appctl keystore verify "+alias)

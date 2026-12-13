@@ -44,6 +44,7 @@ var runProc = realRunProc
 func realRunProc(ctx context.Context, s procSpec) (procResult, error) {
 	cmd := exec.CommandContext(ctx, s.Name, s.Args...)
 	cmd.Dir = s.Dir
+	setProcGroup(cmd)
 	cmd.Env = append(os.Environ(), s.Env...)
 	if s.Stdin != "" {
 		cmd.Stdin = strings.NewReader(s.Stdin)
@@ -101,7 +102,12 @@ func realRunProc(ctx context.Context, s procSpec) (procResult, error) {
 			}
 		}()
 	}
-	err := cmd.Run()
+	err := cmd.Start()
+	if err == nil {
+		jobTrackPID(cmd.Process.Pid)
+		err = cmd.Wait()
+		jobUntrackPID(cmd.Process.Pid)
+	}
 	pw.Close()
 	<-done
 	close(stop)

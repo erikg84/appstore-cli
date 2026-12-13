@@ -406,7 +406,7 @@ Passwords are never accepted here: --password-env takes the NAME of an environme
 }
 
 func newProjectCheck() *cobra.Command {
-	var probe bool
+	var probe, record bool
 	cmd := &cobra.Command{
 		Use: "check <app>", Short: "Validate the profile against the repo, keystore and registry; explain each gap with a fix", Args: cobra.ExactArgs(1),
 		Long: `Runs every offline check a release depends on and prints evidence plus a copy-pasteable fix for each failure: profile present,
@@ -423,6 +423,9 @@ a password source (names only), Xcode project/scheme/bundle id/team id, signing 
 				return die(err)
 			}
 			res := runProjectChecks(alias, app, probe)
+			if record {
+				recordKeystorePath(alias, res)
+			}
 			var failing []string
 			for _, c := range res.Checks {
 				switch c.Verdict {
@@ -447,6 +450,7 @@ a password source (names only), Xcode project/scheme/bundle id/team id, signing 
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&record, "record", false, "Write the keystore path found by the check into the profile (fixes a stale path)")
 	cmd.Flags().BoolVar(&probe, "probe-hosts", false, "Also test ssh to the signing host")
 	return cmd
 }
@@ -457,6 +461,22 @@ func printProjectChecks(res projectCheckResult) {
 		fmt.Printf("  %-5s %-24s %s\n", strings.ToUpper(c.Verdict), c.Name, c.Summary)
 		if c.Fix != "" && c.Verdict != "pass" {
 			fmt.Printf("        fix: %s\n", c.Fix)
+		}
+	}
+}
+
+// recordKeystorePath stores the verified keystore location in the profile.
+func recordKeystorePath(alias string, res projectCheckResult) {
+	for _, c := range res.Checks {
+		if c.Name == "android.keystore" && c.Verdict == "pass" {
+			if p, ok := c.Evidence["path"].(string); ok && p != "" {
+				if prof, err := loadProfile(alias); err == nil && prof.Android != nil && prof.Android.Keystore.Path != p {
+					prof.Android.Keystore.Path = p
+					if _, err := config.SaveProfile(journalDirFn(), prof); err == nil {
+						note("profile keystore path updated to " + p)
+					}
+				}
+			}
 		}
 	}
 }

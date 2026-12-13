@@ -30,6 +30,8 @@ type relFlags struct {
 	FromCleanClone bool     `json:"from_clean_clone"`
 	Commit         bool     `json:"commit"`
 	Push           bool     `json:"push"`
+	CommitDirty    bool     `json:"commit_dirty"`
+	AllowDirty     bool     `json:"allow_dirty"`
 	Test           bool     `json:"test"`
 	AndroidTrack   string   `json:"android_track"`
 	PromoteTo      string   `json:"promote_to,omitempty"`
@@ -39,6 +41,7 @@ type relFlags struct {
 	Encryption     bool     `json:"uses_non_exempt_encryption"`
 	Locales        []string `json:"locales,omitempty"`
 	SkipDiagnose   bool     `json:"skip_diagnose"`
+	SkipVerify     bool     `json:"skip_verify"`
 	SigningHost    string   `json:"signing_host,omitempty"`
 	AndroidCode    int64    `json:"android_code,omitempty"`
 	IOSBuild       int      `json:"ios_build,omitempty"`
@@ -53,6 +56,7 @@ type relStep struct {
 	Detail   string            `json:"detail,omitempty"`
 	Plan     string            `json:"plan,omitempty"`
 	Error    string            `json:"error_code,omitempty"`
+	Next     []string          `json:"next_actions,omitempty"`
 	Evidence map[string]string `json:"evidence,omitempty"`
 	Updated  string            `json:"updated,omitempty"`
 }
@@ -286,8 +290,11 @@ func stepApplies(rc *relCtx, d stepDef) bool {
 	case "apple":
 		return rc.has("apple")
 	}
+	if d.id == "verify" {
+		return !rc.run.Flags.SkipVerify
+	}
 	if d.id == "commit" {
-		return rc.run.Flags.Commit || rc.run.Flags.Push
+		return rc.run.Flags.Commit || rc.run.Flags.Push || rc.run.Flags.CommitDirty
 	}
 	return true
 }
@@ -308,8 +315,16 @@ func stepPreflight(rc *relCtx) (string, error) {
 	}
 	if len(fatal) > 0 {
 		e := apperr.Newf(apperr.CodeProjectCheckFailed, "project check failed for %s: %d failing checks (%s)", rc.alias, len(fatal), strings.Join(fatal, "; "))
-		e.NextActions = []apperr.NextAction{{Command: "appctl project check " + rc.alias, Why: "per-check evidence and fixes"}}
+		for _, c := range pc.Checks {
+			if c.Verdict == "fail" && c.Fix != "" && strings.HasPrefix(c.Fix, "appctl ") {
+				e.NextActions = append(e.NextActions, apperr.NextAction{Command: c.Fix, Why: c.Name + ": " + c.Summary})
+			}
+		}
+		e.NextActions = append(e.NextActions, apperr.NextAction{Command: "appctl project check " + rc.alias, Why: "per-check evidence and fixes"})
 		return "", e
+	}
+	if derr := dirtyTreeError(rc); derr != nil {
+		return "", derr
 	}
 	detail := "project check ok"
 	if !rc.run.Flags.SkipDiagnose {
@@ -347,6 +362,9 @@ func stepPreflight(rc *relCtx) (string, error) {
 	show := computeVersionShow(rc.alias, rv, g, a)
 	if rc.run.AndroidCode == 0 && rc.has("google") {
 		rc.run.AndroidCode = show.NextFree.AndroidCode
+	}
+	if rc.run.IOSBuild == "" && rc.has("apple") && show.NextFree.IOSBuild > 0 {
+		rc.run.IOSBuild = strconv.Itoa(show.NextFree.IOSBuild)
 	}
 	return detail + fmt.Sprintf("; next free android %d ios %d", show.NextFree.AndroidCode, show.NextFree.IOSBuild), nil
 }
@@ -395,12 +413,99 @@ func stepVersion(rc *relCtx) (string, error) {
 	return fmt.Sprintf("bumped %d files to %s (android %d, ios %s)", len(res.Changes), rc.run.Version, res.AndroidCode, res.IOSBuild), nil
 }
 
+// defaultCommitIgnore are build outputs that are never committed by --commit-dirty.
+var defaultCommitIgnore = []string{"*.aab", "*.apk", "*.ipa", "*.xcarchive", "mapping.txt", "build/", ".gradle/", ".DS_Store", "local.properties", "keystore.properties", "*.jks", "*.keystore", "*.p12", "*.p8"}
+
+func ignoredPath(p string, patterns []string) bool {
+	for _, pat := range patterns {
+		if strings.HasSuffix(pat, "/") {
+			d := strings.TrimSuffix(pat, "/")
+			if strings.HasPrefix(p, d+"/") || strings.Contains(p, "/"+d+"/") {
+				return true
+			}
+			continue
+		}
+		if ok, _ := filepath.Match(pat, filepath.Base(p)); ok {
+			return true
+		}
+		if ok, _ := filepath.Match(pat, p); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// dirtyPaths lists changed paths of the repo, minus build outputs and the files this run bumped.
+func dirtyPaths(rc *relCtx) []string {
+	lines, err := gitStatus(rc.repo)
+	if err != nil {
+		return nil
+	}
+	ign := append(append([]string{}, defaultCommitIgnore...), rc.prof.CommitIgnore...)
+	bumped := map[string]bool{}
+	for _, b := range rc.run.BumpFiles {
+		bumped[b] = true
+	}
+	var out []string
+	for _, l := range lines {
+		if len(l) < 4 {
+			continue
+		}
+		p := strings.Trim(strings.TrimSpace(l[3:]), `"`)
+		if i := strings.Index(p, " -> "); i >= 0 {
+			p = p[i+4:]
+		}
+		if bumped[p] || ignoredPath(p, ign) {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// dirtyTreeError offers exactly two ways forward when uncommitted work exists.
+func dirtyTreeError(rc *relCtx) error {
+	f := rc.run.Flags
+	if f.CommitDirty || f.AllowDirty || f.FromCleanClone {
+		return nil
+	}
+	d := dirtyPaths(rc)
+	if len(d) == 0 {
+		return nil
+	}
+	shown := d
+	if len(shown) > 8 {
+		shown = append(append([]string{}, d[:8]...), fmt.Sprintf("... and %d more", len(d)-8))
+	}
+	base := fmt.Sprintf("appctl release run %s --version %s", rc.alias, rc.run.Version)
+	if f.NotesFile != "" {
+		base += " --notes-file " + f.NotesFile
+	}
+	if len(f.Stores) == 1 {
+		base += " --stores " + f.Stores[0]
+	}
+	e := apperr.Newf(apperr.CodeGitDirtyTree, "working tree is dirty: %d uncommitted path(s) in %s: %s", len(d), rc.repo, strings.Join(shown, ", "))
+	e.NextActions = []apperr.NextAction{
+		{Command: base + " --commit-dirty --yes", Why: "the uncommitted work IS part of this release: commit it (generated message, build outputs excluded) and build it"},
+		{Command: base + " --from-clean-clone --commit --yes", Why: "build WITHOUT the uncommitted work: only the committed HEAD plus the version bump"},
+	}
+	return e
+}
+
+func commitFiles(rc *relCtx) []string {
+	files := append([]string{}, rc.run.BumpFiles...)
+	if rc.run.Flags.CommitDirty {
+		files = append(files, dirtyPaths(rc)...)
+	}
+	return files
+}
+
 func checkCommit(rc *relCtx) (bool, string, error) {
-	if len(rc.run.BumpFiles) == 0 {
+	if len(rc.run.BumpFiles) == 0 && !rc.run.Flags.CommitDirty {
 		// Nothing was bumped by this run: the files are whatever the profile names.
 		return true, "no version files changed by this run", nil
 	}
-	out, err := git(rc.ctx, rc.repo, append([]string{"status", "--porcelain", "--"}, rc.run.BumpFiles...)...)
+	out, err := git(rc.ctx, rc.repo, append([]string{"status", "--porcelain", "--"}, commitFiles(rc)...)...)
 	if err != nil {
 		return false, "", err
 	}
@@ -417,7 +522,10 @@ func checkCommit(rc *relCtx) (bool, string, error) {
 
 func stepCommit(rc *relCtx) (string, error) {
 	msg := fmt.Sprintf("release: %s (android code %d, ios build %s)", rc.run.Version, rc.run.AndroidCode, orDefault(rc.run.IOSBuild, "-"))
-	gr, err := commitAndPush(rc.ctx, rc.repo, rc.prof, rc.run.BumpFiles, msg, rc.run.Flags.Push)
+	if rc.run.Flags.CommitDirty {
+		msg += "\n\nIncludes uncommitted work present at release time (appctl release run --commit-dirty)."
+	}
+	gr, err := commitAndPush(rc.ctx, rc.repo, rc.prof, commitFiles(rc), msg, rc.run.Flags.Push)
 	if err != nil {
 		return "", err
 	}
@@ -844,8 +952,12 @@ func verifyRelease(ctx context.Context, alias string, app config.App, run *relRu
 
 func newRunID() string { return "rel-" + cur.id }
 
-func (rc *relCtx) execute(defs []stepDef) error {
+func (rc *relCtx) execute(defs []stepDef) (rerr error) {
 	run := rc.run
+	if !rc.dry {
+		jobDone := startJob("release run", rc.alias)
+		defer func() { jobDone(rerr) }()
+	}
 	for _, d := range defs {
 		if !stepApplies(rc, d) {
 			continue
@@ -889,7 +1001,11 @@ func (rc *relCtx) execute(defs []stepDef) error {
 			st.Status = "would-run"
 			if d.id == "preflight" || d.id == "verify" {
 				if _, err := d.run(rc); err != nil && d.id == "preflight" {
-					st.Status, st.Detail, st.Error = "would-fail", oneLine(err.Error(), 200), apperr.Classify(err, "", nil).Code
+					ce := apperr.Classify(err, "", nil)
+					st.Status, st.Detail, st.Error = "would-fail", oneLine(err.Error(), 200), ce.Code
+					for _, a := range ce.NextActions {
+						st.Next = append(st.Next, a.Command)
+					}
 				}
 			}
 			continue
@@ -903,6 +1019,10 @@ func (rc *relCtx) execute(defs []stepDef) error {
 		if err != nil {
 			e := apperr.Classify(err, d.store, map[string]string{"app": rc.alias})
 			st.Detail, st.Error = oneLine(e.Message, 240), e.Code
+			st.Next = nil
+			for _, a := range e.NextActions {
+				st.Next = append(st.Next, a.Command)
+			}
 			journalPhase("release run:"+d.id, rc.alias, storeOf(d.store), envelope.ModeApplied, err, "run "+run.ID)
 			if e.Code == apperr.CodeHumanActionRequired {
 				st.Status, run.Status = "blocked", "blocked"
@@ -1014,8 +1134,11 @@ Git: --commit commits the bumped files; --push pushes main for owner repos only 
 			if f.Stores, err = normalizeStores(f.Stores, app, p); err != nil {
 				return die(err)
 			}
-			if f.Push {
+			if f.Push || f.CommitDirty {
 				f.Commit = true
+			}
+			if f.FromCleanClone && !f.Commit {
+				return die(apperr.Usage("--from-clean-clone builds committed HEAD, so the version bump must be committed: add --commit"))
 			}
 			if _, e := loadText(f.Notes, f.NotesFile, "notes", "notes-file"); e != nil {
 				return die(e)
@@ -1041,12 +1164,15 @@ Git: --commit commits the bumped files; --push pushes main for owner repos only 
 				setMode(envelope.ModeDryRun)
 				markNeedsYes(yes, dryRun)
 				// the plan needs the target codes: seed them from the repo state
-				rv, _ := versionTargets(rc)
-				if run.AndroidCode == 0 {
-					run.AndroidCode = rv.AndroidCode
-				}
-				if run.IOSBuild == "" {
-					run.IOSBuild = rv.IOSBuild
+				// Only a repo that already carries the target version has codes to reuse;
+				// otherwise preflight fills in the next free ones from the stores.
+				if rv, atTarget := versionTargets(rc); atTarget {
+					if run.AndroidCode == 0 {
+						run.AndroidCode = rv.AndroidCode
+					}
+					if run.IOSBuild == "" {
+						run.IOSBuild = rv.IOSBuild
+					}
 				}
 			} else {
 				setMode(envelope.ModeApplied)
@@ -1069,6 +1195,8 @@ Git: --commit commits the bumped files; --push pushes main for owner repos only 
 	fl.StringVar(&f.Notes, "notes", "", "Release notes text")
 	fl.BoolVar(&f.FromCleanClone, "from-clean-clone", false, "Build from a clean clone of committed HEAD (requires the version bump to be committed: use --commit)")
 	fl.BoolVar(&f.Commit, "commit", false, "Commit the version bump")
+	fl.BoolVar(&f.CommitDirty, "commit-dirty", false, "Also commit the uncommitted work in the repo (build outputs excluded; profile commit_ignore adds patterns) as part of the release")
+	fl.BoolVar(&f.AllowDirty, "allow-dirty", false, "Build a dirty tree as it is, without committing the extra files (the release is then not reproducible)")
 	fl.BoolVar(&f.Push, "push", false, "Commit and push main (owner repos only)")
 	fl.BoolVar(&f.Test, "test", false, "Run the profile's unit tests before the Android build")
 	fl.StringVar(&f.AndroidTrack, "android-track", "internal", "Play track to upload to")
@@ -1079,6 +1207,7 @@ Git: --commit commits the bumped files; --push pushes main for owner repos only 
 	fl.BoolVar(&f.Encryption, "uses-non-exempt-encryption", false, "Export-compliance answer when the build has none yet")
 	fl.StringSliceVar(&f.Locales, "locale", nil, "What's New locale(s) (default en-US)")
 	fl.BoolVar(&f.SkipDiagnose, "skip-diagnose", false, "Skip the diagnose part of preflight")
+	fl.BoolVar(&f.SkipVerify, "skip-verify", false, "Skip the final live-state verification (run appctl release verify later; useful while a store is still propagating)")
 	fl.StringVar(&f.SigningHost, "signing-host", "", "iOS signing host (default: the profile's)")
 	fl.Int64Var(&f.AndroidCode, "android-code", 0, "Explicit Android versionCode (default: next free)")
 	fl.IntVar(&f.IOSBuild, "ios-build", 0, "Explicit iOS build number (default: next free)")

@@ -24,13 +24,38 @@ import (
 	"github.com/spf13/cobra"
 )
 
+type moduleTests struct {
+	Module   string `json:"module"`
+	Tests    int    `json:"tests"`
+	Failures int    `json:"failures"`
+	Errors   int    `json:"errors"`
+	Skipped  int    `json:"skipped"`
+}
+
+// artifactRef is a produced file, found and described in Go (never by shell globs).
+type artifactRef struct {
+	Path   string `json:"path"`
+	Kind   string `json:"kind"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+}
+
+func newArtifactRef(path, kind string) artifactRef {
+	a := artifactRef{Path: path, Kind: kind}
+	if st, err := os.Stat(path); err == nil && !st.IsDir() {
+		a.Size, a.SHA256 = st.Size(), fileSHA256(path)
+	}
+	return a
+}
+
 type testSummary struct {
-	Tasks    []string `json:"tasks"`
-	Suites   int      `json:"suites"`
-	Tests    int      `json:"tests"`
-	Failures int      `json:"failures"`
-	Errors   int      `json:"errors"`
-	Skipped  int      `json:"skipped"`
+	Modules  []moduleTests `json:"modules"`
+	Tasks    []string      `json:"tasks"`
+	Suites   int           `json:"suites"`
+	Tests    int           `json:"tests"`
+	Failures int           `json:"failures"`
+	Errors   int           `json:"errors"`
+	Skipped  int           `json:"skipped"`
 }
 
 type verifyRow struct {
@@ -63,6 +88,7 @@ type buildResult struct {
 	DirtyPaths int           `json:"dirty_paths"`
 	Commit     string        `json:"commit,omitempty"`
 	Tests      *testSummary  `json:"tests,omitempty"`
+	Artifacts  []artifactRef `json:"artifacts"`
 	Artifact   string        `json:"artifact,omitempty"`
 	SHA256     string        `json:"sha256,omitempty"`
 	Verify     []verifyRow   `json:"verify"`
@@ -184,6 +210,26 @@ func parseTestResults(root string) testSummary {
 		var s junitSuite
 		if xml.Unmarshal(raw, &s) == nil {
 			sum.Suites++
+			mod := filepath.ToSlash(p)
+			if i := strings.Index(mod, "/build/test-results/"); i >= 0 {
+				mod = strings.TrimPrefix(strings.TrimPrefix(mod[:i], filepath.ToSlash(root)), "/")
+			}
+			if mod == "" {
+				mod = "."
+			}
+			found := false
+			for i := range sum.Modules {
+				if sum.Modules[i].Module == mod {
+					sum.Modules[i].Tests += s.Tests
+					sum.Modules[i].Failures += s.Failures
+					sum.Modules[i].Errors += s.Errors
+					sum.Modules[i].Skipped += s.Skipped
+					found = true
+				}
+			}
+			if !found {
+				sum.Modules = append(sum.Modules, moduleTests{mod, s.Tests, s.Failures, s.Errors, s.Skipped})
+			}
 			sum.Tests += s.Tests
 			sum.Failures += s.Failures
 			sum.Errors += s.Errors
@@ -283,6 +329,9 @@ Progress goes to stderr every 20 s and to the journal per phase; the full gradle
 			return render(res, func() {
 				fmt.Printf("built %s signed by %s\n  artifact %s\n  sha256   %s\n", alias, res.Signing.SHA1, res.Artifact, res.SHA256)
 				if res.Tests != nil {
+					for _, m := range res.Tests.Modules {
+						fmt.Printf("  module %-40s %d tests %d failures %d errors\n", m.Module, m.Tests, m.Failures, m.Errors)
+					}
 					fmt.Printf("  tests    %d run, %d failures, %d errors, %d skipped\n", res.Tests.Tests, res.Tests.Failures, res.Tests.Errors, res.Tests.Skipped)
 				}
 			})
@@ -316,6 +365,8 @@ type buildAndroidOpts struct {
 
 // runBuildAndroid is the Android build pipeline (shared by `build android` and `release run`).
 func runBuildAndroid(alias string, app config.App, p config.Profile, a *config.AndroidProfile, repo string, o buildAndroidOpts) (res buildResult, err error) {
+	jobDone := startJob("build android", alias)
+	defer func() { jobDone(err) }()
 	cleanOpt, test, noCopyLocal, keepClone, testTouched := o.Clean, o.Test, o.NoCopyLocal, o.KeepClone, o.TestTouched
 	artifactDir, expectVersion, resume, base, testTaskName := o.ArtifactDir, o.ExpectVersion, o.Resume, o.Base, o.TestTaskName
 	expectCode, testTasks, keystoreFiles, timeout := o.ExpectCode, o.TestTasks, o.KeystoreFiles, o.Timeout
@@ -537,6 +588,7 @@ func runBuildAndroid(alias string, app config.App, p config.Profile, a *config.A
 		return res, fail(err)
 	}
 	res.Artifact, res.SHA256 = stable, fileSHA256(stable)
+	res.Artifacts = append(res.Artifacts, newArtifactRef(stable, "aab"))
 	st.Artifact = stable
 	st.save()
 	recordAAB(stable, info)
@@ -612,6 +664,8 @@ type buildIOSOpts struct {
 
 // runBuildIOS is the unsigned-archive pipeline (shared by `build ios` and `release run`).
 func runBuildIOS(alias string, p config.Profile, repo string, o buildIOSOpts) (res buildResult, err error) {
+	jobDone := startJob("build ios", alias)
+	defer func() { jobDone(err) }()
 	cleanOpt, keepClone, expectVersion, expectBuild, resume, extra, timeout := o.Clean, o.KeepClone, o.ExpectVersion, o.ExpectBuild, o.Resume, o.Extra, o.Timeout
 	setMode(envelope.ModeApplied)
 	setStore("apple")
@@ -709,6 +763,7 @@ func runBuildIOS(alias string, p config.Profile, repo string, o buildIOSOpts) (r
 	add("version", wantVer, info.Version)
 	add("build", wantBuild, info.Build)
 	res.Artifact, st.Artifact = archive, archive
+	res.Artifacts = append(res.Artifacts, newArtifactRef(archive, "xcarchive"))
 	st.save()
 	var bad []string
 	for _, v := range res.Verify {

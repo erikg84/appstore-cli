@@ -51,6 +51,8 @@ type signResult struct {
 	Archive   string         `json:"archive"`
 	IPA       string         `json:"ipa,omitempty"`
 	Preflight []projectCheck `json:"preflight"`
+	Artifacts []artifactRef  `json:"artifacts"`
+	HostCheck *hostCheck     `json:"host_check,omitempty"`
 	Steps     []signStep     `json:"steps"`
 	Plan      []string       `json:"plan,omitempty"`
 	Blocked   *humanBlock    `json:"blocked,omitempty"`
@@ -157,6 +159,9 @@ func signPreflight(alias string, p config.Profile, host, archive string, probe b
 			active++
 		}
 	}
+	if active > 1 {
+		add("signing.clutter", "fail", fmt.Sprintf("%d ACTIVE App Store profiles for %s: duplicate clutter (a past automation created extras); remove the duplicates before signing", active, i.BundleID), "appctl signing profiles list; appctl signing profiles delete <id> --yes", apperr.CodeSignPreconditionFailed)
+	}
 	if active == 0 {
 		add("signing.profiles", "fail", "no ACTIVE App Store provisioning profile for "+i.BundleID+"; appctl will not create one", "appctl signing profiles list; a human creates the profile in the developer portal", apperr.CodeSignPreconditionFailed)
 	} else {
@@ -196,7 +201,7 @@ func newSignCmd() *cobra.Command {
 
 func newSignIOS() *cobra.Command {
 	var archive, host, resume, out string
-	var yes, dryRun bool
+	var yes, dryRun, checkHost bool
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use: "ios [app]", Short: "Ship an archive to the signing host, exportArchive with automatic signing, fetch and validate the IPA", Args: cobra.MaximumNArgs(1),
@@ -226,11 +231,15 @@ then: appctl sign ios --resume <run-id> --yes. Only the owner types that passwor
 			if err := noServer("sign ios"); err != nil {
 				return die(err)
 			}
-			res, err := runSignIOS(signOpts{App: firstArg(args), Archive: archive, Host: host, Resume: resume, Out: out, Yes: yes, DryRun: dryRun, Timeout: timeout})
+			res, err := runSignIOS(signOpts{App: firstArg(args), Archive: archive, Host: host, Resume: resume, Out: out, Yes: yes, DryRun: dryRun, CheckHost: checkHost, Timeout: timeout})
 			if err != nil {
 				return err
 			}
 			return render(res, func() {
+				if res.HostCheck != nil {
+					fmt.Printf("host %s ready: keychain unlocked, identity %s\n", res.Host, res.HostCheck.Identity)
+					return
+				}
 				if res.IPA == "" {
 					fmt.Println("DRY RUN: preflight passed; steps that --yes would run:")
 					for _, s := range res.Plan {
@@ -243,6 +252,7 @@ then: appctl sign ios --resume <run-id> --yes. Only the owner types that passwor
 		},
 	}
 	fl := cmd.Flags()
+	fl.BoolVar(&checkHost, "check-host", false, "Only test (without prompting) that the signing host is reachable, its login keychain is unlocked and a Distribution identity is present")
 	fl.StringVar(&archive, "archive", "", "Unsigned .xcarchive from appctl build ios")
 	fl.StringVar(&host, "host", "", "ssh alias of the signing host (default: the profile's signing_host, else mac-studio)")
 	fl.StringVar(&resume, "resume", "", "Resume sign run <id> (after a human step)")
@@ -267,12 +277,14 @@ func firstArg(a []string) string {
 
 type signOpts struct {
 	App, Archive, Host, Resume, Out string
-	Yes, DryRun                     bool
+	Yes, DryRun, CheckHost          bool
 	Timeout                         time.Duration
 }
 
 // runSignIOS is the iOS signing pipeline (shared by `sign ios` and `release run`).
 func runSignIOS(o signOpts) (res signResult, err error) {
+	jobDone := startJob("sign ios", o.App)
+	defer func() { jobDone(err) }()
 	archive, host, resume, out, yes, dryRun, timeout := o.Archive, o.Host, o.Resume, o.Out, o.Yes, o.DryRun, o.Timeout
 	setStore("apple")
 	var st *signState
@@ -283,7 +295,7 @@ func runSignIOS(o signOpts) (res signResult, err error) {
 		}
 		alias, archive, host = st.App, st.Archive, st.Host
 	} else {
-		if o.App == "" || archive == "" {
+		if o.App == "" || (archive == "" && !o.CheckHost) {
 			return res, die(apperr.Usage("pass <app> and --archive (or --resume <run-id>)"))
 		}
 		alias = o.App
@@ -301,6 +313,18 @@ func runSignIOS(o signOpts) (res signResult, err error) {
 	}
 	if host == "" {
 		host = orDefault(p.IOS.SigningHost, "mac-studio")
+	}
+	if o.CheckHost {
+		hc := checkSigningHost(host, p)
+		res = signResult{App: alias, Host: host, Steps: []signStep{}, Preflight: []projectCheck{}, HostCheck: &hc}
+		setMode(envelope.ModeRead)
+		if !hc.Ready {
+			cur.result, cur.hasResult = res, true
+			e := apperr.Newf(apperr.CodeSignPreconditionFailed, "signing precondition failed: host %s is not ready: %s", host, hc.Reason)
+			e.NextActions = hc.nextActions(host, alias)
+			return res, die(e)
+		}
+		return res, nil
 	}
 	if st == nil {
 		absArchive, _ := filepath.Abs(archive)
@@ -433,7 +457,7 @@ func runSignIOS(o signOpts) (res signResult, err error) {
 		if err := os.MkdirAll(st.Out, 0o700); err != nil {
 			return err
 		}
-		r, err := runProc(ctx, procSpec{Name: "ssh", Args: sshArgs("ls " + shq(rdir) + "/export/*.ipa"), Log: logf, Quiet: true})
+		r, err := hostRun(ctx, host, "find "+shq(rdir+"/export")+" -maxdepth 1 -type f -name '*.ipa' | head -1\n")
 		if err != nil {
 			return fmt.Errorf("no IPA in %s/export on %s", rdir, host)
 		}
@@ -445,6 +469,7 @@ func runSignIOS(o signOpts) (res signResult, err error) {
 		return res, finishFail(err)
 	}
 	res.IPA = st.IPA
+	res.Artifacts = append(res.Artifacts, newArtifactRef(st.IPA, "ipa"))
 	if err := step("verify", func() error {
 		d, err := altool.ReadIPADetail(st.IPA, time.Now())
 		if err != nil {
@@ -485,4 +510,61 @@ func runSignIOS(o signOpts) (res signResult, err error) {
 	res.Next = []string{fmt.Sprintf("appctl upload --store apple --file %s --yes -o json", st.IPA)}
 	return res, nil
 
+}
+
+type hostCheck struct {
+	Host      string `json:"host"`
+	Ready     bool   `json:"ready"`
+	Reachable bool   `json:"reachable"`
+	Unlocked  bool   `json:"keychain_unlocked"`
+	Identity  string `json:"identity,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+}
+
+func (h hostCheck) nextActions(host, alias string) []apperr.NextAction {
+	switch {
+	case !h.Reachable:
+		return []apperr.NextAction{{Command: "appctl remote run " + host + " --script true --yes", Why: "ssh to the signing host fails; fix ssh first"}}
+	case h.Identity == "":
+		return []apperr.NextAction{{Command: "appctl signing certs list", Why: "no Distribution identity in the host keychain: a human installs the existing Distribution certificate (appctl never creates one)"}}
+	}
+	return []apperr.NextAction{{Command: "ssh -t " + host + " 'security unlock-keychain ~/Library/Keychains/login.keychain-db'", Why: "HUMAN: unlock the login keychain (type the password yourself)"},
+		{Command: "appctl sign ios " + alias + " --check-host", Why: "re-check before starting the archive"}}
+}
+
+// checkSigningHost tests, without prompting, that ssh works, a Distribution
+// identity exists and codesign can really use it (a locked keychain fails here
+// with errSecInternalComponent, exactly as the export would 10 minutes later).
+func checkSigningHost(host string, p config.Profile) hostCheck {
+	hc := hostCheck{Host: host}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	script := `set -u
+ID=$(security find-identity -v -p codesigning 2>/dev/null | grep -E 'Apple Distribution|iPhone Distribution' | head -1 | sed -E 's/^ *[0-9]+\) ([0-9A-F]+) .*/\1/')
+if [ -z "$ID" ]; then echo NO_IDENTITY; exit 0; fi
+echo "IDENTITY $ID"
+T=$(mktemp -d); cp /bin/echo "$T/probe"
+if codesign --force -s "$ID" "$T/probe" >"$T/out" 2>&1; then echo UNLOCKED; else cat "$T/out"; echo LOCKED; fi
+rm -rf "$T"
+`
+	r, err := hostRun(ctx, host, script)
+	if err != nil {
+		hc.Reason = "ssh to " + host + " failed"
+		return hc
+	}
+	hc.Reachable = true
+	for _, l := range strings.Split(r.Tail, "\n") {
+		if strings.HasPrefix(l, "IDENTITY ") {
+			hc.Identity = strings.TrimPrefix(l, "IDENTITY ")
+		}
+	}
+	switch {
+	case strings.Contains(r.Tail, "NO_IDENTITY"):
+		hc.Reason = "no Apple Distribution identity in the login keychain"
+	case strings.Contains(r.Tail, "UNLOCKED"):
+		hc.Unlocked, hc.Ready = true, true
+	default:
+		hc.Reason = "login keychain is locked (codesign cannot use the identity)"
+	}
+	return hc
 }

@@ -53,6 +53,11 @@ func expectedUploadSHA1(alias string, k config.Keystore) (sha1, from string) {
 			return v, "journal PLAY_WRONG_SIGNING_KEY"
 		}
 	}
+	if res, err := journal.Query(journal.Filter{App: alias, Command: "upload", Outcome: journal.OutcomeOK, Limit: 1}); err == nil && len(res.Records) > 0 && res.Records[0].Artifact != nil {
+		if v := keystore.NormalizeSHA1(res.Records[0].Artifact.SignerSHA1); v != "" {
+			return v, "journal: signer of the last successful upload"
+		}
+	}
 	return "", ""
 }
 

@@ -87,7 +87,12 @@ Using appctl as an AI agent:
 		newSignCmd(),
 		newSelfCmd(),
 		newOnboardCmd(),
+		newJobsCmd(),
+		newRemoteCmd(),
+		newDocsCmd(),
 	)
+	installHelp(root)
+	installJobFlags(root)
 	return root
 }
 
