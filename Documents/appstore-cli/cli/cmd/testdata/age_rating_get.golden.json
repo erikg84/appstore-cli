@@ -1,0 +1,35 @@
+{
+  "command": "age-rating get",
+  "meta": {
+    "appctl_version": "VERSION",
+    "duration_ms": 0,
+    "host": "HOST",
+    "run_id": "RUN_ID",
+    "started_at": "STARTED_AT",
+    "store_calls": 2
+  },
+  "mode": "read",
+  "result": {
+    "app": "venus",
+    "app_info_id": "ai-new",
+    "app_info_state": "PREPARE_FOR_SUBMISSION",
+    "applied": false,
+    "declaration_id": "ard1",
+    "fields": {
+      "gambling": false,
+      "socialMedia": null,
+      "violenceCartoonOrFantasy": "NONE"
+    },
+    "unset": [
+      "socialMedia"
+    ]
+  },
+  "schema_version": "2",
+  "verdict": "warn",
+  "warnings": [
+    {
+      "code": "AGE_RATING_UNSET",
+      "message": "unset age-rating field(s): socialMedia; set them with `appctl age-rating set`"
+    }
+  ]
+}

@@ -34,6 +34,11 @@ func fileArtifact(path string) *journal.Artifact {
 func recordAAB(path string, info play.BundleInfo) {
 	a := fileArtifact(path)
 	a.Package, a.VersionName, a.VersionCode = info.Package, info.VersionName, info.VersionCode
+	// The signing certificate fingerprint lets `appctl diagnose` compare a
+	// failing bundle with the one that last uploaded successfully.
+	if signers, err := play.ReadBundleSigners(path); err == nil && len(signers) > 0 {
+		a.SignerSHA1, a.SignerSHA256 = signers[0].SHA1, signers[0].SHA256
+	}
 	cur.artifact = a
 }
 

@@ -1,0 +1,78 @@
+{
+  "command": "signing certs list",
+  "meta": {
+    "appctl_version": "VERSION",
+    "duration_ms": 0,
+    "host": "HOST",
+    "run_id": "RUN_ID",
+    "started_at": "STARTED_AT",
+    "store_calls": 2
+  },
+  "mode": "read",
+  "result": {
+    "certificates": [
+      {
+        "active": true,
+        "clutter": {
+          "clutter": false,
+          "reasons": []
+        },
+        "days_left": 172,
+        "display_name": "Team Dist",
+        "distribution": true,
+        "expired": false,
+        "expires_at": "2027-06-01T00:00:00Z",
+        "id": "c1",
+        "profiles": [
+          {
+            "id": "p1",
+            "name": "venus appstore",
+            "state": "ACTIVE",
+            "type": "IOS_APP_STORE"
+          }
+        ],
+        "type": "IOS_DISTRIBUTION"
+      },
+      {
+        "active": true,
+        "clutter": {
+          "clutter": false,
+          "reasons": []
+        },
+        "days_left": 9,
+        "display_name": "Old Dist",
+        "distribution": true,
+        "expired": false,
+        "expires_at": "2026-12-20T00:00:00Z",
+        "id": "c2",
+        "profiles": [
+          {
+            "id": "p2",
+            "name": "venus appstore (1)",
+            "state": "INVALID",
+            "type": "IOS_APP_STORE"
+          }
+        ],
+        "type": "IOS_DISTRIBUTION"
+      }
+    ],
+    "summary": {
+      "clutter_count": 0,
+      "distribution_active": 2,
+      "distribution_limit": 3,
+      "distribution_total": 2,
+      "expiring_within_60_days": [
+        "c2 (9 days)"
+      ],
+      "total": 2
+    }
+  },
+  "schema_version": "2",
+  "verdict": "warn",
+  "warnings": [
+    {
+      "code": "SIGNING_CERT_EXPIRING",
+      "message": "certificate(s) expire within 60 days: c2 (9 days)"
+    }
+  ]
+}

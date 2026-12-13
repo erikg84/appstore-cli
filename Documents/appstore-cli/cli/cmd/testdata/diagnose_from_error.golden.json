@@ -1,0 +1,42 @@
+{
+  "meta": {},
+  "result": {
+    "matched_error": {
+      "category": "precondition",
+      "cause": "Play App Signing expects uploads signed with the registered UPLOAD key. The .aab was signed with another keystore (often a debug key, an old key, or the wrong entry of a credentials manifest). The error reports both SHA1 fingerprints.",
+      "code": "PLAY_WRONG_SIGNING_KEY",
+      "fix_steps": [
+        "Find the upload keystore whose SHA1 equals the EXPECTED fingerprint (search the project's keystores; do not trust the credentials manifest, it can point at the wrong key).",
+        "Re-sign/rebuild the .aab with that keystore (signingConfig storeFile/alias/passwords come from the human's secret store, never from chat).",
+        "If no keystore matches, the upload key is lost: a human must request an upload-key reset in Play Console (Setup > App signing).",
+        "Re-run `appctl upload` (dry run first, then --yes)."
+      ],
+      "focus_checks": [
+        "aab.bundle",
+        "aab.signing",
+        "journal.recent_failures",
+        "signing.known_keys"
+      ],
+      "next_actions": [
+        {
+          "command": "keytool -list -v -keystore <keystore-path> | grep SHA1",
+          "why": "find the keystore whose SHA1 equals <expected>"
+        },
+        {
+          "command": "appctl capabilities --playbook wrong-signing-key",
+          "why": "ordered recovery steps"
+        },
+        {
+          "command": "appctl upload --store google --app venus --file <aab> --track internal",
+          "why": "dry run again after re-signing"
+        }
+      ],
+      "query": "Failed: Found: SHA1 AA:AA expected: SHA1 BB:BB. The Android App Bundle was signed with the wrong key",
+      "summary": "The bundle is signed with a different key than the Play upload key."
+    },
+    "stores": [
+      "google"
+    ],
+    "verdict": "pass"
+  }
+}

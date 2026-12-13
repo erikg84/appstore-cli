@@ -1,0 +1,67 @@
+{
+  "command": "signing certs revoke",
+  "error": {
+    "category": "precondition",
+    "code": "SIGNING_CERT_IN_USE",
+    "exit_code": 5,
+    "hint": "Delete the profiles that reference this certificate first, then revoke it.",
+    "message": "refused: certificate c1 (Team Dist) is still referenced by 1 profile(s): p1; delete those profiles first",
+    "next_actions": [
+      {
+        "command": "appctl signing profiles list",
+        "why": "profiles with their certificate ids and clutter hints"
+      },
+      {
+        "command": "appctl signing certs list",
+        "why": "certificates and which profiles use them"
+      }
+    ],
+    "retryable": false
+  },
+  "meta": {
+    "appctl_version": "VERSION",
+    "duration_ms": 0,
+    "host": "HOST",
+    "run_id": "RUN_ID",
+    "started_at": "STARTED_AT",
+    "store_calls": 2
+  },
+  "mode": "dry-run",
+  "result": {
+    "action": "certs revoke",
+    "applied": false,
+    "guards": [
+      {
+        "detail": "matched certificate c1 \"Team Dist\"",
+        "name": "resolve",
+        "passed": true
+      },
+      {
+        "detail": "1 profile(s) reference this certificate: p1",
+        "name": "no_profiles",
+        "passed": false
+      }
+    ],
+    "mode": "refused",
+    "summary": "refused: certificate c1 (Team Dist) is still referenced by 1 profile(s): p1; delete those profiles first",
+    "target": {
+      "active": true,
+      "display_name": "Team Dist",
+      "distribution": true,
+      "expires_at": "2027-06-01T00:00:00Z",
+      "id": "c1",
+      "referenced_by_profiles": [
+        {
+          "bundle_id": "com.dallaslabs.venus",
+          "id": "p1",
+          "name": "venus appstore",
+          "state": "ACTIVE"
+        }
+      ],
+      "type": "IOS_DISTRIBUTION"
+    }
+  },
+  "schema_version": "2",
+  "verdict": "fail",
+  "warnings": []
+}

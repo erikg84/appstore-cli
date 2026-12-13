@@ -22,7 +22,7 @@ type journalExportResult struct {
 
 func newJournalCmd() *cobra.Command {
 	var f journal.Filter
-	var since string
+	var since, until string
 	var store string
 	cmd := &cobra.Command{
 		Use:   "journal",
@@ -54,6 +54,13 @@ Newest first. Read-only.`,
 				}
 				f.Since = t
 			}
+			if until != "" {
+				t, err := journal.ParseSince(until, time.Now())
+				if err != nil {
+					return apperr.Usage("%s", strings.Replace(err.Error(), "--since", "--until", 1))
+				}
+				f.Until = t
+			}
 			res, err := journal.Query(f)
 			if err != nil {
 				return apperr.Wrap(apperr.CodeJournalUnavailable, fmt.Errorf("journal: %w", err))
@@ -80,6 +87,7 @@ Newest first. Read-only.`,
 	}
 	cmd.Flags().StringVar(&f.App, "app", "", "Only this app alias")
 	cmd.Flags().StringVar(&since, "since", "", "Only records newer than this: 24h, 7d, 2w, 2026-12-01 or RFC3339")
+	cmd.Flags().StringVar(&until, "until", "", "Only records older than this (same formats as --since)")
 	cmd.Flags().StringVar(&store, "store", "", "Only this store: google|android|play or apple|ios")
 	cmd.Flags().StringVar(&f.Command, "command", "", "Only this command, e.g. upload, \"rollout halt\", submit")
 	cmd.Flags().StringVar(&f.Outcome, "outcome", "", "Only this outcome: ok|refused|failed")

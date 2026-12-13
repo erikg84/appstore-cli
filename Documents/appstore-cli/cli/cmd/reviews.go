@@ -1,89 +1,478 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
+	"strings"
+	"time"
+	"unicode/utf8"
 
+	"github.com/dallaslabs/appctl/core/apperr"
+	"github.com/dallaslabs/appctl/core/asc"
+	"github.com/dallaslabs/appctl/core/envelope"
+	"github.com/dallaslabs/appctl/core/journal"
 	"github.com/dallaslabs/appctl/core/store"
 	"github.com/spf13/cobra"
+	"google.golang.org/api/googleapi"
 )
 
+// Reply length limits. Google documents 350 characters. Apple does not state
+// the limit in the API reference; appctl enforces a conservative local limit
+// and Apple's server remains authoritative (its error maps to the same code).
+const (
+	playReplyLimit  = 350
+	appleReplyLimit = 5970
+)
+
+const resolutionCenterNote = "App Review (Resolution Center) messages and rejection replies are NOT available in the public App Store Connect API: appctl cannot read or answer them (see `appctl errors ASC_RESOLUTION_CENTER_NOT_AVAILABLE`). Customer reviews on the store page are supported."
+
+type reviewListOpts struct {
+	store      string
+	limit      int
+	unanswered bool
+	rating     int
+	since      string
+	territory  string
+}
+
+func addReviewListFlags(cmd *cobra.Command, o *reviewListOpts) {
+	cmd.Flags().StringVar(&o.store, "store", "both", "Platform to query: ios, android, or both")
+	cmd.Flags().IntVar(&o.limit, "limit", 0, "Maximum number of reviews to show (0 = all)")
+	cmd.Flags().BoolVar(&o.unanswered, "unanswered", false, "Only reviews without a developer response")
+	cmd.Flags().IntVar(&o.rating, "rating", 0, "Only reviews with exactly this star rating (1-5)")
+	cmd.Flags().StringVar(&o.since, "since", "", "Only reviews newer than this (e.g. 7d, 2026-11-01)")
+	cmd.Flags().StringVar(&o.territory, "territory", "", "App Store only: storefront, ISO alpha-3 (USA, GBR, ...)")
+}
+
 func newReviewsCmd() *cobra.Command {
-	var storeFlag string
-	var limit int
+	o := &reviewListOpts{}
 	cmd := &cobra.Command{
 		Use:   "reviews <app>",
-		Short: "List reviews for an app from the App Store and/or Google Play",
-		Long: `Fetch customer reviews for the given app alias.
+		Short: "List and answer customer reviews (App Store and Google Play)",
+		Long: `List customer reviews, and reply to them.
 
-Use --store to target one platform or pull from both at once. Results include
-the star rating, reviewer name, title, body text, app version reviewed, and date.
+  appctl reviews <app>                    same as: appctl reviews list <app>
+  appctl reviews list <app> [--unanswered --rating 1 --since 7d --territory USA]
+  appctl reviews reply <app> --review ID --text "..." [--store apple|google] [--replace] [--yes]
+  appctl reviews reply-status <app> --review ID
 
-App Store reviews are fetched from the App Store Connect API.
-Play reviews are fetched from the Google Play Developer API (last 7 days by default).`,
-		Example: `  appctl reviews venus
-  appctl reviews venus --store ios
-  appctl reviews venus --store android
-  appctl reviews iss-spotter --store both --output json
-  appctl reviews venus --limit 20`,
+Each review shows its id, rating, title, body, reviewer, date and whether the developer
+already responded. ` + resolutionCenterNote,
+		Example: `  appctl reviews venus --unanswered --rating 1
+  appctl reviews list venus --since 7d -o json
+  appctl reviews reply venus --review 00000000-0000 --text "Thanks, fixed in 2.1" --yes`,
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			storeName, err := normalizeStore(storeFlag)
+		RunE: func(cmd *cobra.Command, args []string) error { return runReviewsList(args[0], o) },
+	}
+	addReviewListFlags(cmd, o)
+	lo := &reviewListOpts{}
+	list := &cobra.Command{
+		Use:   "list <app>",
+		Short: "List reviews with ids and response state, filtered",
+		Args:  cobra.ExactArgs(1),
+		RunE:  func(cmd *cobra.Command, args []string) error { return runReviewsList(args[0], lo) },
+	}
+	addReviewListFlags(list, lo)
+	cmd.AddCommand(list, newReviewsReply(), newReviewsReplyStatus())
+	return cmd
+}
+
+func runReviewsList(appRef string, o *reviewListOpts) error {
+	storeName, err := normalizeStore(o.store)
+	if err != nil {
+		return die(err)
+	}
+	if o.rating < 0 || o.rating > 5 {
+		return die(apperr.Usage("--rating must be 1-5"))
+	}
+	var since time.Time
+	if o.since != "" {
+		since, err = journal.ParseSince(o.since, nowFn())
+		if err != nil {
+			return die(apperr.Usage("%v", err))
+		}
+	}
+	var reviews []store.Review
+	if serverAddr != "" {
+		query := url.Values{}
+		query.Set("store", storeName)
+		if err := fetchServerJSON("/api/v1/apps/"+appRef+"/reviews", query, &reviews); err != nil {
+			return die(err)
+		}
+	} else {
+		app, err := appByAlias(appRef)
+		if err != nil {
+			return die(err)
+		}
+		if wantsIOS(storeName) {
+			ios, err := newASCClient().ListReviewDetails(app.ASCAppID, asc.ReviewQuery{Rating: o.rating, Territory: strings.ToUpper(o.territory)})
 			if err != nil {
 				return die(err)
 			}
-
-			var reviews []store.Review
-			if serverAddr != "" {
-				query := url.Values{}
-				query.Set("store", storeName)
-				if err := fetchServerJSON("/api/v1/apps/"+args[0]+"/reviews", query, &reviews); err != nil {
-					return die(err)
+			reviews = append(reviews, ios...)
+		}
+		if wantsAndroid(storeName) {
+			switch {
+			case app.PlayPackage == "":
+				if storeName == "android" {
+					return die(apperr.Newf(apperr.CodeNoPlayPackage, "app %q has no Google Play package", appRef))
 				}
-			} else {
-				app, err := appByAlias(args[0])
+			case o.territory != "" && storeName == "both":
+				warn("REVIEWS_TERRITORY_APPLE_ONLY", "--territory applies to the App Store only; Google Play reviews were skipped")
+			default:
+				client, err := newPlayClient()
 				if err != nil {
 					return die(err)
 				}
-				if wantsIOS(storeName) {
-					iosReviews, err := newASCClient().ListReviews(app.ASCAppID)
+				pr, err := client.ListReviews(app.PlayPackage)
+				if err != nil {
+					return die(err)
+				}
+				reviews = append(reviews, pr...)
+			}
+		}
+	}
+	var out []store.Review
+	for _, r := range reviews {
+		if o.unanswered && r.HasResponse {
+			continue
+		}
+		if o.rating > 0 && r.Rating != o.rating {
+			continue
+		}
+		if o.territory != "" && r.Store == "ios" && !strings.EqualFold(r.Territory, o.territory) {
+			continue
+		}
+		if !since.IsZero() {
+			if t := parseTS(r.Date); !t.IsZero() && t.Before(since) {
+				continue
+			}
+		}
+		out = append(out, r)
+	}
+	if out == nil {
+		out = []store.Review{}
+	}
+	if o.limit > 0 && o.limit < len(out) {
+		out = out[:o.limit]
+	}
+	return render(out, func() {
+		if !noHeader {
+			fmt.Printf("%-8s %-6s %-6s %-11s %-16s %-18s %-24s %s\n", "STORE", "RATING", "REPLY", "DATE", "REVIEWER", "ID", "TITLE", "BODY")
+		}
+		for _, r := range out {
+			reply := "-"
+			if r.HasResponse {
+				reply = "yes"
+			}
+			fmt.Printf("%-8s %-6d %-6s %-11s %-16s %-18s %-24s %s\n", r.Store, r.Rating, reply, datePart(r.Date), trim(r.ReviewerName, 16), trim(r.ID, 18), trim(r.Title, 24), trim(r.Body, 50))
+		}
+	})
+}
+
+// ── reply ───────────────────────────────────────────────────────────────
+
+type reviewResponseInfo struct {
+	ID    string `json:"id,omitempty"`
+	Body  string `json:"body,omitempty"`
+	State string `json:"state,omitempty"`
+}
+
+type reviewReplyResult struct {
+	App      string              `json:"app"`
+	Store    string              `json:"store"`
+	ReviewID string              `json:"review_id"`
+	Mode     string              `json:"mode"`   // dry-run | applied | refused
+	Action   string              `json:"action"` // create | replace | none
+	Text     string              `json:"text"`
+	Length   int                 `json:"length"`
+	Limit    int                 `json:"limit"`
+	Limits   map[string]int      `json:"limits"`
+	Existing *reviewResponseInfo `json:"existing_response,omitempty"`
+	Response *reviewResponseInfo `json:"response,omitempty"`
+	Applied  bool                `json:"applied"`
+	Summary  string              `json:"summary"`
+	Note     string              `json:"note,omitempty"`
+}
+
+func storeAlias(s string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", "apple", "ios", "app-store":
+		return "apple", nil
+	case "google", "android", "play":
+		return "google", nil
+	}
+	return "", apperr.Usage("invalid --store %q (expected apple or google)", s)
+}
+
+func isStatus(err error, codes ...int) bool {
+	var api *asc.APIError
+	if errors.As(err, &api) {
+		for _, c := range codes {
+			if api.Status == c {
+				return true
+			}
+		}
+	}
+	var g *googleapi.Error
+	if errors.As(err, &g) {
+		for _, c := range codes {
+			if g.Code == c {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func reviewNotFound(id, app string, err error) error {
+	return apperr.Wrap(apperr.CodeReviewNotFound, fmt.Errorf("no review matches id %s for %s (%v)", id, app, oneLine(err.Error(), 120)))
+}
+
+func newReviewsReply() *cobra.Command {
+	var review, text, textFile, storeFlag string
+	var yes, dryRun, replace bool
+	cmd := &cobra.Command{
+		Use:   "reply <app> --review ID (--text T | --text-file F)",
+		Short: "Reply to a customer review (dry run unless --yes)",
+		Long: `Posts the developer response to ONE review (a public reply shown under the review).
+
+  Apple   POST /v1/customerReviewResponses (relationship review -> customerReviews).
+          A review holds at most one response and the API cannot edit it: if one exists,
+          the command refuses (REVIEW_RESPONSE_EXISTS) unless --replace, which DELETEs the
+          old response and POSTs the new one. New responses start PENDING_PUBLISH and
+          become PUBLISHED after Apple processes them (see reviews reply-status).
+  Google  reviews.reply; Play keeps one reply per review (a new reply overwrites), so
+          --replace is required when one exists, for symmetry. Limit: 350 characters.
+
+Length limits (characters) are validated BEFORE anything is sent and printed in the dry
+run: google 350; apple ` + fmt.Sprint(appleReplyLimit) + ` (conservative local limit, Apple's server is authoritative).
+Dry run unless --yes. Journaled. ` + resolutionCenterNote,
+		Example: `  appctl reviews reply venus --review 8f1c... --text "Thanks for the feedback!"
+  appctl reviews reply venus --review 8f1c... --text-file reply.txt --yes
+  appctl reviews reply venus --store google --review gp:AOq... --text "Fixed in 2.1" --replace --yes`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := noServer("reviews reply"); err != nil {
+				return die(err)
+			}
+			st, err := storeAlias(storeFlag)
+			if err != nil {
+				return die(err)
+			}
+			if review == "" {
+				return die(apperr.Usage("--review ID is required (see `appctl reviews list <app>`)"))
+			}
+			body, err := loadText(text, textFile, "text", "text-file")
+			if err != nil {
+				return die(err)
+			}
+			if strings.TrimSpace(body) == "" {
+				return die(apperr.Usage("pass --text or --text-file with the reply"))
+			}
+			alias, app, err := resolveAppRef(args[0])
+			if err != nil {
+				return die(err)
+			}
+			setStore(st)
+			setMode(attemptMode(yes, dryRun))
+			limit := appleReplyLimit
+			if st == "google" {
+				limit = playReplyLimit
+			}
+			n := utf8.RuneCountInString(body)
+			if n > limit {
+				return die(apperr.Newf(apperr.CodeReviewResponseTooLong, "reply text is %d characters; the %s limit is %d", n, st, limit))
+			}
+			res := reviewReplyResult{App: alias, Store: st, ReviewID: review, Mode: "dry-run", Text: body, Length: n, Limit: limit,
+				Limits: map[string]int{"apple": appleReplyLimit, "google": playReplyLimit}}
+			var existing *reviewResponseInfo
+			var doReply func() (*reviewResponseInfo, error)
+			var doDelete func() error
+			if st == "apple" {
+				if err := requireASCID(app, alias); err != nil {
+					return die(err)
+				}
+				client := newASCClient()
+				if _, err := client.GetReview(review); err != nil {
+					if isStatus(err, 404) {
+						return die(reviewNotFound(review, alias, err))
+					}
+					return die(err)
+				}
+				cur, err := client.GetReviewResponse(review)
+				if err != nil {
+					return die(err)
+				}
+				if cur != nil {
+					existing = &reviewResponseInfo{ID: cur.ID, Body: cur.Body, State: cur.State}
+				}
+				doDelete = func() error { return client.DeleteReviewResponse(existing.ID) }
+				doReply = func() (*reviewResponseInfo, error) {
+					r, err := client.CreateReviewResponse(review, body)
 					if err != nil {
-						return die(err)
+						return nil, err
 					}
-					reviews = append(reviews, iosReviews...)
+					return &reviewResponseInfo{ID: r.ID, Body: r.Body, State: r.State}, nil
 				}
-				if wantsAndroid(storeName) {
-					if app.PlayPackage == "" {
-						if storeName == "android" {
-							return die(fmt.Errorf("app %q has no Google Play package", args[0]))
-						}
-					} else {
-						client, err := playClient()
-						if err != nil {
-							return die(err)
-						}
-						androidReviews, err := client.ListReviews(app.PlayPackage)
-						if err != nil {
-							return die(err)
-						}
-						reviews = append(reviews, androidReviews...)
+			} else {
+				if app.PlayPackage == "" {
+					return die(apperr.Newf(apperr.CodeNoPlayPackage, "app %q has no Google Play package", alias))
+				}
+				client, err := newPlayClient()
+				if err != nil {
+					return die(err)
+				}
+				cur, err := client.GetReview(app.PlayPackage, review)
+				if err != nil {
+					if isStatus(err, 404) {
+						return die(reviewNotFound(review, alias, err))
 					}
+					return die(err)
+				}
+				if cur.HasResponse {
+					existing = &reviewResponseInfo{Body: cur.ResponseText, State: "PUBLISHED"}
+				}
+				doDelete = func() error { return nil } // Play overwrites in place
+				doReply = func() (*reviewResponseInfo, error) {
+					t, err := client.ReplyToReview(app.PlayPackage, review, body)
+					if err != nil {
+						return nil, err
+					}
+					return &reviewResponseInfo{Body: t, State: "PUBLISHED"}, nil
 				}
 			}
-			if limit > 0 && limit < len(reviews) {
-				reviews = reviews[:limit]
+			res.Existing = existing
+			switch {
+			case existing == nil:
+				res.Action = "create"
+			case replace:
+				res.Action = "replace"
+			default:
+				res.Action, res.Mode = "none", "refused"
+				res.Summary = fmt.Sprintf("refused: review %s already has a %s response; pass --replace to delete it and post the new text", review, orDefault(existing.State, "PUBLISHED"))
+				setMode(envelope.ModeDryRun)
+				e := apperr.Newf(apperr.CodeReviewResponseExists, "%s", res.Summary)
+				_ = render(res, func() { fmt.Println("REFUSED: " + res.Summary) })
+				return e
 			}
-			return render(reviews, func() {
-				if !noHeader {
-					fmt.Printf("%-8s %-6s %-18s %-18s %-18s %-18s %s\n", "STORE", "RATING", "VERSION", "DATE", "REVIEWER", "TITLE", "BODY")
+			if !yes || dryRun {
+				markNeedsYes(yes, dryRun)
+				res.Summary = fmt.Sprintf("would %s the %s response to review %s (%d of %d characters); add --yes to apply", res.Action, st, review, n, limit)
+				setMode(envelope.ModeDryRun)
+				return render(res, func() { fmt.Println("DRY-RUN: " + res.Summary) })
+			}
+			if res.Action == "replace" {
+				if err := doDelete(); err != nil {
+					return die(err)
 				}
-				for _, r := range reviews {
-					fmt.Printf("%-8s %-6d %-18s %-18s %-18s %-18s %s\n", r.Store, r.Rating, trim(r.AppVersion, 18), trim(r.Date, 18), trim(r.ReviewerName, 18), trim(r.Title, 18), trim(r.Body, 60))
+			}
+			resp, err := doReply()
+			if err != nil {
+				if res.Action == "replace" && st == "apple" {
+					note("the old response was deleted but the new one failed; re-run without --replace to post it")
 				}
-			})
+				if isStatus(err, 403, 409) {
+					return die(apperr.Wrap(apperr.CodeReviewResponseNotAllowed, fmt.Errorf("review response not allowed: %s", oneLine(err.Error(), 200))))
+				}
+				return die(err)
+			}
+			res.Response, res.Applied, res.Mode = resp, true, "applied"
+			res.Summary = fmt.Sprintf("%s response to review %s (%s)", map[string]string{"create": "posted", "replace": "replaced"}[res.Action], review, orDefault(resp.State, "submitted"))
+			if st == "apple" {
+				res.Note = "Apple publishes the response asynchronously (PENDING_PUBLISH -> PUBLISHED): check `appctl reviews reply-status`."
+			}
+			setMode(envelope.ModeApplied)
+			note("replied to review " + review)
+			return render(res, func() { fmt.Println(strings.ToUpper(res.Mode) + ": " + res.Summary) })
 		},
 	}
-	cmd.Flags().StringVar(&storeFlag, "store", "both", "Platform to query: ios, android, or both")
-	cmd.Flags().IntVar(&limit, "limit", 0, "Maximum number of reviews to show (0 = all)")
+	cmd.Flags().StringVar(&review, "review", "", "Review id (from `appctl reviews list`)")
+	cmd.Flags().StringVar(&text, "text", "", "Reply text")
+	cmd.Flags().StringVar(&textFile, "text-file", "", "Read the reply text from this file")
+	cmd.Flags().StringVar(&storeFlag, "store", "apple", "apple or google")
+	cmd.Flags().BoolVar(&replace, "replace", false, "Replace an existing response (Apple: delete then re-create)")
+	cmd.Flags().BoolVar(&yes, "yes", false, "Really send the reply (default: dry run)")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Only report what would be sent")
+	return cmd
+}
+
+type reviewStatusResult struct {
+	App         string              `json:"app"`
+	Store       string              `json:"store"`
+	ReviewID    string              `json:"review_id"`
+	HasResponse bool                `json:"has_response"`
+	State       string              `json:"state"` // NONE | PENDING_PUBLISH | PUBLISHED
+	Response    *reviewResponseInfo `json:"response,omitempty"`
+	LastEdited  string              `json:"last_modified,omitempty"`
+	Summary     string              `json:"summary"`
+}
+
+func newReviewsReplyStatus() *cobra.Command {
+	var review, storeFlag string
+	cmd := &cobra.Command{
+		Use:   "reply-status <app> --review ID",
+		Short: "Response state of one review: NONE, PENDING_PUBLISH or PUBLISHED",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := noServer("reviews reply-status"); err != nil {
+				return die(err)
+			}
+			st, err := storeAlias(storeFlag)
+			if err != nil {
+				return die(err)
+			}
+			if review == "" {
+				return die(apperr.Usage("--review ID is required"))
+			}
+			alias, app, err := resolveAppRef(args[0])
+			if err != nil {
+				return die(err)
+			}
+			setStore(st)
+			res := reviewStatusResult{App: alias, Store: st, ReviewID: review, State: "NONE"}
+			if st == "apple" {
+				if err := requireASCID(app, alias); err != nil {
+					return die(err)
+				}
+				client := newASCClient()
+				if _, err := client.GetReview(review); err != nil {
+					if isStatus(err, 404) {
+						return die(reviewNotFound(review, alias, err))
+					}
+					return die(err)
+				}
+				r, err := client.GetReviewResponse(review)
+				if err != nil {
+					return die(err)
+				}
+				if r != nil {
+					res.HasResponse, res.State, res.LastEdited = true, orDefault(r.State, "PUBLISHED"), r.Date
+					res.Response = &reviewResponseInfo{ID: r.ID, Body: r.Body, State: res.State}
+				}
+			} else {
+				client, err := newPlayClient()
+				if err != nil {
+					return die(err)
+				}
+				cur, err := client.GetReview(app.PlayPackage, review)
+				if err != nil {
+					if isStatus(err, 404) {
+						return die(reviewNotFound(review, alias, err))
+					}
+					return die(err)
+				}
+				if cur.HasResponse {
+					res.HasResponse, res.State = true, "PUBLISHED"
+					res.Response = &reviewResponseInfo{Body: cur.ResponseText, State: "PUBLISHED"}
+				}
+			}
+			res.Summary = fmt.Sprintf("review %s: response %s", review, res.State)
+			return render(res, func() { fmt.Println(res.Summary) })
+		},
+	}
+	cmd.Flags().StringVar(&review, "review", "", "Review id")
+	cmd.Flags().StringVar(&storeFlag, "store", "apple", "apple or google")
 	return cmd
 }

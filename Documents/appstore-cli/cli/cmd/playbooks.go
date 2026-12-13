@@ -120,6 +120,55 @@ var playbooks = []playbook{
 		),
 	},
 	{
+		ID: "research-history", Title: "Research an app's publishing history", When: "You need to know what was published, when, what is in flight, and what failed last.",
+		Steps: steps(
+			playbookStep{Command: "appctl history <app> -o json", Purpose: "one merged timeline (App Store, Play, local journal) plus summary: last release per store, in flight, last failure with error code and next_actions", OnFailure: "exit 7 = one source failed; read warnings[] and result.sources[]"},
+			playbookStep{Command: "appctl history <app> --store google --since 30d -o json", Purpose: "narrow to one store and a time window"},
+			playbookStep{Command: "appctl history <app> --include local --limit 20 -o json", Purpose: "only what appctl itself did (works offline)"},
+			playbookStep{Command: "appctl journal --app <app> --outcome failed --limit 10 -o json", Purpose: "raw failure records with upstream ids and signer fingerprints"},
+			playbookStep{Command: "appctl release status <app> -o json", Purpose: "current live and pending versions to compare with the timeline"},
+		),
+	},
+	{
+		ID: "diagnose-failed-release", Title: "Diagnose why a release or upload fails", When: "A publishing command failed or a release is stuck and the cause is unclear.",
+		Related: []string{"DIAG_CHECKS_FAILED", "PLAY_WRONG_SIGNING_KEY", "ASC_BUILD_NUMBER_NOT_HIGHER", "ASC_AGE_RATING_INCOMPLETE"},
+		Steps: steps(
+			playbookStep{Command: "appctl diagnose <app> -o json", Purpose: "ordered checks (credentials, registry, store state, signing) with ranked result.likely_causes", Expect: "verdict pass; otherwise start with likely_causes[0]", OnFailure: "apply the check's fix and next_actions, then re-run"},
+			playbookStep{Command: "appctl diagnose <app> --aab <path.aab> -o json", Purpose: "Play: compare the bundle's signing certificate SHA1 with the registry, Play's last expected key and the last successful upload"},
+			playbookStep{Command: "appctl diagnose <app> --ipa <path.ipa> --store apple -o json", Purpose: "iOS: bundle id, build number vs ASC, embedded profile expiry/type"},
+			playbookStep{Command: "appctl diagnose <app> --from-error \"<paste error.message>\" -o json", Purpose: "match the pasted error to the catalog and run only the follow-up checks for that code"},
+			playbookStep{Command: "appctl history <app> -o json", Purpose: "what happened before: last successful release, in flight, last failure"},
+			playbookStep{Command: "appctl errors --match \"<paste error.message>\" -o json", Purpose: "full cause and fix steps for the matched code"},
+			playbookStep{Command: "appctl signing profiles list --app <app> -o json", Purpose: "signing problems on iOS: invalid or expired profiles, clutter"},
+			playbookStep{Command: "appctl age-rating get <app> -o json", Purpose: "iOS submit refused with 'This resource cannot be reviewed': look for unset age-rating fields", OnFailure: "set them: appctl age-rating set <app> --field <name> --value false --yes"},
+		),
+	},
+	{
+		ID: "clean-signing-clutter", Title: "Clean up signing certificates and provisioning profiles", When: "Profiles are invalid/expired/duplicated or the team is at the Distribution certificate limit (3).",
+		Related: []string{"SIGNING_CERT_IN_USE", "SIGNING_LAST_DISTRIBUTION_CERT", "SIGNING_PROFILE_IN_USE", "ASC_CERT_LIMIT_REACHED"},
+		Steps: steps(
+			playbookStep{Command: "appctl signing certs list -o json", Purpose: "certificates with days left, the profiles using each, Distribution count vs the limit of 3"},
+			playbookStep{Command: "appctl signing profiles list -o json", Purpose: "profiles with clutter.reasons (INVALID, expired, no active certificate, duplicate; clutter.keep_id is the one to keep)"},
+			playbookStep{Command: "appctl signing profiles delete <id> --state INVALID -o json", Purpose: "dry run: shows the bundle/app and every guard", Expect: "mode dry-run; guards all passed"},
+			playbookStep{Command: "appctl signing profiles delete <id> --state INVALID --yes -o json", Purpose: "delete the stale profile (journaled)", OnFailure: "SIGNING_PROFILE_MISMATCH / SIGNING_PROFILE_IN_USE: re-list and re-check"},
+			playbookStep{Command: "appctl signing certs revoke <id> -o json", Purpose: "dry run: refuses while any profile references the certificate or when it is the only active Distribution certificate", OnFailure: "SIGNING_CERT_IN_USE: delete the listed profiles first; SIGNING_LAST_DISTRIBUTION_CERT: a human creates a replacement first"},
+			playbookStep{Command: "appctl signing certs revoke <id> --yes -o json", Purpose: "revoke the unused certificate (irreversible, journaled)"},
+			playbookStep{Command: "appctl diagnose <app> --store apple -o json", Purpose: "confirm certificates/profiles checks pass"},
+		),
+	},
+	{
+		ID: "respond-to-reviews", Title: "Answer customer reviews", When: "You want to find unanswered (especially low-rated) reviews and reply publicly.",
+		Related: []string{"REVIEW_NOT_FOUND", "REVIEW_RESPONSE_EXISTS", "REVIEW_RESPONSE_TOO_LONG", "REVIEW_RESPONSE_NOT_ALLOWED", "ASC_RESOLUTION_CENTER_NOT_AVAILABLE"},
+		Steps: steps(
+			playbookStep{Command: "appctl reviews list <app> --unanswered --rating 1 --since 14d -o json", Purpose: "find reviews without a response; each has an id, rating, title, body, date"},
+			playbookStep{Purpose: "Draft a short, factual, polite reply per review. Never include personal data, promises you cannot keep or links you did not verify. Limits: Google 350 characters, Apple 5970."},
+			playbookStep{Command: "appctl reviews reply <app> --review <id> --text \"<reply>\" -o json", Purpose: "dry run: shows length vs limit, action create|replace and any existing response", Expect: "mode dry-run", OnFailure: "REVIEW_RESPONSE_EXISTS: add --replace; REVIEW_RESPONSE_TOO_LONG: shorten"},
+			playbookStep{Command: "appctl reviews reply <app> --review <id> --text \"<reply>\" --yes -o json", Purpose: "publish the reply (journaled); add --store google for Play"},
+			playbookStep{Command: "appctl reviews reply-status <app> --review <id> -o json", Purpose: "Apple processes replies asynchronously: PENDING_PUBLISH then PUBLISHED"},
+			playbookStep{Human: true, Purpose: "App Review (Resolution Center) messages and rejection replies are not available in the public ASC API: a human answers them in App Store Connect. Do not retry or loop on this."},
+		),
+	},
+	{
 		ID: "rollback-halt-rollout", Title: "Halt or roll back a bad release", When: "A just-released version misbehaves.",
 		Related: []string{"PLAY_NO_ROLLOUT_TO_CHANGE", "PLAY_ROLLOUT_IN_PROGRESS"},
 		Steps: steps(

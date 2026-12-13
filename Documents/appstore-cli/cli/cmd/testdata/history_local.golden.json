@@ -1,0 +1,77 @@
+{
+  "command": "history",
+  "meta": {
+    "appctl_version": "VERSION",
+    "duration_ms": 0,
+    "host": "HOST",
+    "run_id": "RUN_ID",
+    "started_at": "STARTED_AT",
+    "store_calls": 0
+  },
+  "mode": "read",
+  "result": {
+    "app": "venus",
+    "include": [
+      "local"
+    ],
+    "order": "newest_first",
+    "shown_events": 1,
+    "sources": [
+      {
+        "events": 1,
+        "name": "journal",
+        "status": "ok"
+      }
+    ],
+    "stores": [
+      "apple",
+      "google"
+    ],
+    "summary": {
+      "last_failure": {
+        "error_code": "PLAY_WRONG_SIGNING_KEY",
+        "kind": "error",
+        "next_actions": [
+          {
+            "command": "appctl errors PLAY_WRONG_SIGNING_KEY",
+            "why": "cause, confirmation and fix for this code"
+          },
+          {
+            "command": "keytool -list -v -keystore <keystore-path> | grep SHA1",
+            "why": "find the keystore whose SHA1 equals <expected>"
+          },
+          {
+            "command": "appctl capabilities --playbook wrong-signing-key",
+            "why": "ordered recovery steps"
+          },
+          {
+            "command": "appctl upload --store google --app venus --file <aab> --track internal",
+            "why": "dry run again after re-signing"
+          }
+        ],
+        "source": "journal",
+        "store": "google",
+        "summary": "upload applied failed: wrong key",
+        "ts": "2026-12-05T10:00:00Z"
+      }
+    },
+    "timeline": [
+      {
+        "error_code": "PLAY_WRONG_SIGNING_KEY",
+        "ids": {
+          "run_id": "r1"
+        },
+        "kind": "error",
+        "outcome": "failed",
+        "source": "journal",
+        "store": "google",
+        "summary": "upload [applied] failed: wrong key",
+        "ts": "2026-12-05T10:00:00Z"
+      }
+    ],
+    "total_events": 1
+  },
+  "schema_version": "2",
+  "verdict": "pass",
+  "warnings": []
+}

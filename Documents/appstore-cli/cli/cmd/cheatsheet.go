@@ -66,6 +66,18 @@ appctl errors --match "<text>"   Best catalog entry for pasted error text
 appctl journal [--app A --since 7d --outcome failed]   Publishing history (append-only)
 appctl journal export            Whole journal as JSON Lines
 appctl diag [--app venus]        Real, read-only credential and API checks
+appctl history venus [--since 30d --store google --include remote,local]
+                                 One merged timeline: store state + local journal; summary of last release/in flight/last failure
+appctl diagnose venus [--aab F.aab --ipa F.ipa --deep --from-error "<text>"]   (alias: doctor)
+                                 Ordered read-only checks with ranked likely_causes (credentials, registry, store state, signing)
+appctl signing certs list | profiles list [--app A]         Certificates/profiles with expiry, links and clutter hints
+appctl signing profiles delete <id|name> [--state INVALID] [--yes]   Guarded delete (dry run unless --yes)
+appctl signing certs revoke <id> [--yes]    Refuses while profiles use it or if it is the last Distribution cert
+appctl reviews list venus [--unanswered --rating 1 --since 7d --territory USA]   Reviews with ids and response state
+appctl reviews reply venus --review ID --text "..." [--store google] [--replace] [--yes]   Reply (dry run unless --yes)
+appctl reviews reply-status venus --review ID   NONE | PENDING_PUBLISH | PUBLISHED
+(App Review Resolution Center messages are NOT in the public API: a human answers them)
+appctl age-rating get <app> | set <app> --field socialMedia --value false [--yes]   Age rating of the editable appInfo
 
 ## Output
 -o json          One envelope on stdout: {schema_version:"2", verdict, command, mode, result,

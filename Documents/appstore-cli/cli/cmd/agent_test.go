@@ -444,29 +444,41 @@ func TestCapabilitiesDescribeUploadAccurately(t *testing.T) {
 }
 
 // Playbook commands and catalog next_actions must name real commands and flags.
+// assertRealCommand fails unless an "appctl ..." command resolves to a real
+// subcommand and uses only flags that exist on it.
+func assertRealCommand(t *testing.T, root *cobra.Command, command string) {
+	t.Helper()
+	fields := strings.Fields(command)
+	if len(fields) < 2 || fields[0] != "appctl" {
+		return // external tool (keytool, security...) or prose
+	}
+	var args []string
+	for _, f := range fields[1:] {
+		args = append(args, strings.Trim(f, `"`))
+	}
+	sub, rest, err := root.Find(args)
+	if err != nil || sub == root {
+		t.Errorf("%q does not resolve to a command", command)
+		return
+	}
+	for _, a := range rest {
+		if strings.HasPrefix(a, "--") {
+			name := strings.SplitN(strings.TrimPrefix(a, "--"), "=", 2)[0]
+			if sub.Flags().Lookup(name) == nil && root.PersistentFlags().Lookup(name) == nil {
+				t.Errorf("%q uses unknown flag --%s", command, name)
+			}
+		}
+	}
+}
+
 func TestPlaybookAndNextActionCommandsAreReal(t *testing.T) {
 	root := newRootCmd()
 	check := func(where, command string) {
-		fields := strings.Fields(command)
-		if len(fields) < 2 || fields[0] != "appctl" {
-			return // external tool (keytool, security...) or prose
-		}
-		var args []string
-		for _, f := range fields[1:] {
-			args = append(args, strings.Trim(f, `"`))
-		}
-		sub, rest, err := root.Find(args)
-		if err != nil || sub == root {
-			t.Errorf("%s: %q does not resolve to a command", where, command)
-			return
-		}
-		for _, a := range rest {
-			if strings.HasPrefix(a, "--") {
-				name := strings.SplitN(strings.TrimPrefix(a, "--"), "=", 2)[0]
-				if sub.Flags().Lookup(name) == nil && root.PersistentFlags().Lookup(name) == nil {
-					t.Errorf("%s: %q uses unknown flag --%s", where, command, name)
-				}
-			}
+		t.Helper()
+		before := t.Failed()
+		assertRealCommand(t, root, command)
+		if !before && t.Failed() {
+			t.Logf("(from %s)", where)
 		}
 	}
 	for _, p := range playbooks {

@@ -129,6 +129,11 @@ func useASC(t *testing.T, routes map[string]string) *recorder {
 			http.Error(w, `{"errors":[{"detail":"unexpected"}]}`, 404)
 			return
 		}
+		if body == "404" {
+			w.WriteHeader(404)
+			io.WriteString(w, `{"errors":[{"status":"404","code":"NOT_FOUND","detail":"The specified resource does not exist"}]}`)
+			return
+		}
 		if body == "" {
 			w.WriteHeader(204)
 			return
@@ -144,6 +149,9 @@ func useASC(t *testing.T, routes map[string]string) *recorder {
 	return rec
 }
 
+// testPlayBundles is what the fake Play answers to bundles.list.
+var testPlayBundles = `{}`
+
 // usePlay points newPlayClient at an httptest androidpublisher.
 func usePlay(t *testing.T, tracks, trackGet string) *recorder {
 	t.Helper()
@@ -158,6 +166,12 @@ func usePlay(t *testing.T, tracks, trackGet string) *recorder {
 			io.WriteString(w, `{"id":"edit1"}`)
 		case r.Method == "POST" && strings.HasSuffix(p, "/bundles"):
 			io.WriteString(w, `{"versionCode":314}`)
+		case strings.HasSuffix(p, ":reply") && r.Method == "POST":
+			io.WriteString(w, `{"result":{"replyText":"Fixed in 2.1"}}`)
+		case r.Method == "GET" && strings.Contains(p, "/reviews/"):
+			io.WriteString(w, `{"reviewId":"gp1","authorName":"z","comments":[{"userComment":{"starRating":1,"text":"bad"}}]}`)
+		case r.Method == "GET" && strings.HasSuffix(p, "/bundles"):
+			io.WriteString(w, testPlayBundles)
 		case r.Method == "GET" && strings.HasSuffix(p, "/edits/edit1/tracks"):
 			io.WriteString(w, tracks)
 		case r.Method == "GET" && strings.Contains(p, "/tracks/"):
@@ -200,6 +214,12 @@ func forbidPlay(t *testing.T) {
 
 func writeTestAAB(t *testing.T, pkg string) string {
 	t.Helper()
+	return writeAAB(t, pkg, "314", nil)
+}
+
+// writeAAB writes a bundle with the given manifest values plus extra zip entries.
+func writeAAB(t *testing.T, pkg, versionCode string, extra map[string][]byte) string {
+	t.Helper()
 	attr := func(ns, name, value string) []byte {
 		var a []byte
 		if ns != "" {
@@ -214,7 +234,7 @@ func writeTestAAB(t *testing.T, pkg string) string {
 	var el []byte
 	el = protowire.AppendTag(el, 3, protowire.BytesType)
 	el = protowire.AppendString(el, "manifest")
-	for _, a := range [][]byte{attr("", "package", pkg), attr("ns", "versionCode", "314"), attr("ns", "versionName", "3.1.4")} {
+	for _, a := range [][]byte{attr("", "package", pkg), attr("ns", "versionCode", versionCode), attr("ns", "versionName", "3.1.4")} {
 		el = protowire.AppendTag(el, 4, protowire.BytesType)
 		el = protowire.AppendBytes(el, a)
 	}
@@ -225,6 +245,10 @@ func writeTestAAB(t *testing.T, pkg string) string {
 	zw := zip.NewWriter(f)
 	w, _ := zw.Create("base/manifest/AndroidManifest.xml")
 	w.Write(node)
+	for name, data := range extra {
+		ew, _ := zw.Create(name)
+		ew.Write(data)
+	}
 	zw.Close()
 	f.Close()
 	return path

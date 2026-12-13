@@ -253,6 +253,12 @@ func writeJournal(r *runState, path string, args []string, final *apperr.Error) 
 		rec.ErrorCode = final.Code
 		rec.ErrorMessage = trim(redact.Text(strings.Join(strings.Fields(final.Message), " ")), 400)
 		rec.Outcome = journal.OutcomeFailed
+		if final.Upstream != nil && len(final.Upstream.Fields) > 0 {
+			rec.Fields = map[string]string{}
+			for k, v := range final.Upstream.Fields {
+				rec.Fields[k] = trim(redact.Text(v), 200)
+			}
+		}
 		switch final.Category {
 		case apperr.CatUsage, apperr.CatNotFound, apperr.CatPrecondition, apperr.CatValidation:
 			if final.Upstream == nil {

@@ -55,6 +55,8 @@ type capabilitiesResult struct {
 	Commands    []capCommand      `json:"commands"`
 	Playbooks   []playbook        `json:"playbooks"`
 	ErrorCodes  []string          `json:"error_codes"`
+	// Limitations are permanent facts an agent must not retry around.
+	Limitations []string          `json:"limitations"`
 	Journal     map[string]string `json:"journal"`
 }
 
@@ -180,9 +182,10 @@ func buildCapabilities(root *cobra.Command) capabilitiesResult {
 			"mutation_policy": "Mutating commands never change a store without --yes. Add --strict to turn 'dry run because --yes is missing' into exit 5 REFUSED_NEEDS_YES.",
 			"idempotency":     "Re-running a dry-run or validate is always safe. Re-running an applied command is not idempotent: check `appctl journal` and `appctl release status` first.",
 		},
-		ExitCodes:  apperr.ExitCodes(),
-		Playbooks:  playbooks,
-		ErrorCodes: apperr.Codes(),
+		ExitCodes:   apperr.ExitCodes(),
+		Playbooks:   playbooks,
+		ErrorCodes:  apperr.Codes(),
+		Limitations: []string{resolutionCenterNote},
 		Journal: map[string]string{
 			"path":   "$APPCTL_HOME/journal.jsonl (default ~/.local/state/appctl/journal.jsonl)",
 			"format": "JSON Lines, append-only, dir 0700 file 0600, rotated at 10 MiB",

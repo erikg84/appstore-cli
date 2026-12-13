@@ -191,6 +191,28 @@ appctl reviews <alias>                    # Reviews from both stores
 appctl reviews venus --store ios          # iOS only
 appctl reviews venus --store android      # Android only
 appctl reviews venus --store both         # Explicit both (default)
+appctl reviews list venus --unanswered --rating 1 --since 7d --territory USA
+appctl reviews reply venus --review ID --text "Thanks!"            # dry run: shows length vs limit
+appctl reviews reply venus --review ID --text-file r.txt --yes     # publish (journaled)
+appctl reviews reply venus --review ID --text "..." --replace --yes  # Apple: delete + re-create
+appctl reviews reply venus --store google --review ID --text "..." --yes   # Play, max 350 chars
+appctl reviews reply-status venus --review ID                      # NONE | PENDING_PUBLISH | PUBLISHED
+```
+
+App Review (Resolution Center) messages and rejection replies are not available in the public App Store Connect API; appctl cannot read or answer them.
+
+### history, diagnose, signing, age-rating
+
+```bash
+appctl history venus --since 30d            # merged App Store + Play + journal timeline (exit 7 if one side fails)
+appctl diagnose venus --aab app.aab         # read-only checks with ranked likely causes (alias: doctor)
+appctl diagnose venus --from-error "Found: SHA1 ... expected: SHA1 ..."
+appctl signing certs list                   # days left, profiles using each, Distribution count vs 3
+appctl signing profiles list --app venus    # clutter hints (INVALID, expired, duplicates)
+appctl signing profiles delete <id> --state INVALID --yes
+appctl signing certs revoke <id> --yes      # refuses while profiles use it / last Distribution cert
+appctl age-rating get venus                 # unset fields on the editable appInfo
+appctl age-rating set venus --field socialMedia --value false --yes
 ```
 
 ### installs
@@ -295,6 +317,9 @@ With `-o json` every command prints exactly one envelope on stdout:
 | `appctl errors [CODE] [--match TEXT]` | Error catalog: cause, how to confirm, fix steps, next actions; classify raw upstream text |
 | `appctl journal [--app --since --store --command --outcome --limit]`, `journal export` | Publish history (append-only JSONL, no secrets) |
 | `appctl diag [--app A] [--offline]` | Real credential and connectivity checks, per-check verdict |
+| `appctl history <app>` | One merged publishing timeline (stores + journal) with last release / in flight / last failure |
+| `appctl diagnose [app] [--aab --ipa --deep --from-error]` (alias `doctor`) | Ordered read-only checks, ranked `likely_causes`, next actions |
+| `appctl signing certs|profiles list`, `profiles delete`, `certs revoke` | Signing asset inspection and guarded cleanup |
 
 Journal: `$APPCTL_HOME/journal.jsonl` (default `~/.local/state/appctl/journal.jsonl`). See AGENTS.md "Using appctl as an agent" for the full contract.
 
