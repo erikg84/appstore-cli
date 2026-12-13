@@ -3,6 +3,7 @@ package play
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 	reporting "google.golang.org/api/playdeveloperreporting/v1beta1"
 
 	"github.com/dallaslabs/appctl/core/store"
+	"github.com/dallaslabs/appctl/core/telemetry"
 )
 
 type Client struct {
@@ -40,15 +42,19 @@ func NewClient(serviceAccountFile string) (*Client, error) {
 		"https://www.googleapis.com/auth/devstorage.read_only",
 	)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("parse play service account key: %w", err)
 	}
 	ts := creds.TokenSource
 
-	svc, err := androidpublisher.NewService(ctx, option.WithTokenSource(ts))
+	// One authenticated, request-counting HTTP client for both services.
+	counting := &http.Client{Transport: telemetry.Wrap(nil)}
+	httpClient := oauth2.NewClient(context.WithValue(ctx, oauth2.HTTPClient, counting), ts)
+
+	svc, err := androidpublisher.NewService(ctx, option.WithHTTPClient(httpClient))
 	if err != nil {
 		return nil, err
 	}
-	rptSvc, err := reporting.NewService(ctx, option.WithTokenSource(ts))
+	rptSvc, err := reporting.NewService(ctx, option.WithHTTPClient(httpClient))
 	if err != nil {
 		return nil, err
 	}

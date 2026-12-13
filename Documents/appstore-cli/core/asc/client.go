@@ -16,6 +16,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/dallaslabs/appctl/core/store"
+	"github.com/dallaslabs/appctl/core/telemetry"
 )
 
 const defaultBaseURL = "https://api.appstoreconnect.apple.com"
@@ -40,7 +41,7 @@ func NewClient(keyID, issuerID, keyFile string) *Client {
 		issuerID: issuerID,
 		keyFile:  keyFile,
 		baseURL:  defaultBaseURL,
-		client:   &http.Client{Timeout: 30 * time.Second},
+		client:   &http.Client{Timeout: 30 * time.Second, Transport: telemetry.Wrap(nil)},
 	}
 }
 
@@ -177,7 +178,7 @@ func (c *Client) getWithAccept(path string, query url.Values, accept string) ([]
 		return nil, resp.Header, err
 	}
 	if resp.StatusCode >= 300 {
-		return nil, resp.Header, fmt.Errorf("app store connect %s %s: %s", req.Method, u.Path, truncate(body))
+		return nil, resp.Header, newAPIError(req.Method, u.Path, resp.StatusCode, body)
 	}
 	return body, resp.Header, nil
 }
@@ -192,12 +193,12 @@ func (c *Client) bearerToken() (string, error) {
 
 	keyData, err := os.ReadFile(c.keyFile)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("ASC key file is not readable (set ASC_KEY_FILE): %w", err)
 	}
 
 	privateKey, err := jwt.ParseECPrivateKeyFromPEM(keyData)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("ASC key file is not a valid EC private key (.p8): %w", err)
 	}
 
 	now := time.Now().UTC()

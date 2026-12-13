@@ -1,12 +1,10 @@
 package asc
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"strings"
 )
 
 // VersionRef identifies one App Store version together with its API id.
@@ -62,23 +60,7 @@ func (c *Client) DeleteVersion(versionID string) error {
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 300 {
-		var parsed struct {
-			Errors []struct {
-				Detail string `json:"detail"`
-			} `json:"errors"`
-		}
-		if json.Unmarshal(body, &parsed) == nil && len(parsed.Errors) > 0 {
-			details := make([]string, 0, len(parsed.Errors))
-			for _, e := range parsed.Errors {
-				if e.Detail != "" {
-					details = append(details, e.Detail)
-				}
-			}
-			if len(details) > 0 {
-				return fmt.Errorf("app store connect refused DELETE (%d): %s", resp.StatusCode, strings.Join(details, " | "))
-			}
-		}
-		return fmt.Errorf("app store connect %s %s: %s", req.Method, path, truncate(body))
+		return newAPIError(req.Method, path, resp.StatusCode, body)
 	}
 	return nil
 }

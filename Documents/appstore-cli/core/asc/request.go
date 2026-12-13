@@ -16,7 +16,20 @@ type APIError struct {
 	Path    string
 	Status  int
 	Details []string
+	Codes   []string // Apple error codes, e.g. STATE_ERROR.ENTITY_STATE_INVALID
 	Raw     string
+}
+
+// UpstreamStore, UpstreamStatus, UpstreamCodes and UpstreamDetail let the
+// error classifier read the structured answer without importing this package.
+func (e *APIError) UpstreamStore() string   { return "apple" }
+func (e *APIError) UpstreamStatus() int     { return e.Status }
+func (e *APIError) UpstreamCodes() []string { return e.Codes }
+func (e *APIError) UpstreamDetail() string {
+	if len(e.Details) > 0 {
+		return strings.Join(e.Details, " | ")
+	}
+	return e.Raw
 }
 
 func (e *APIError) Error() string {
@@ -88,12 +101,16 @@ func newAPIError(method, path string, status int, body []byte) *APIError {
 	apiErr := &APIError{Method: method, Path: path, Status: status, Raw: truncate(body)}
 	var parsed struct {
 		Errors []struct {
+			Code   string `json:"code"`
 			Title  string `json:"title"`
 			Detail string `json:"detail"`
 		} `json:"errors"`
 	}
 	if json.Unmarshal(body, &parsed) == nil {
 		for _, e := range parsed.Errors {
+			if e.Code != "" {
+				apiErr.Codes = append(apiErr.Codes, e.Code)
+			}
 			switch {
 			case e.Detail != "":
 				apiErr.Details = append(apiErr.Details, e.Detail)
