@@ -91,9 +91,9 @@ func wantsAndroid(storeName string) bool {
 // envelope is the standard JSON response wrapper used when --output json.
 // All JSON output goes through this so the AppCtlAdapter can parse it uniformly.
 type envelope struct {
-	SchemaVersion string `json:"schema_version"`
-	Verdict       string `json:"verdict"` // "pass" or "fail"
-	Result        any    `json:"result,omitempty"`
+	SchemaVersion string    `json:"schema_version"`
+	Verdict       string    `json:"verdict"` // "pass" or "fail"
+	Result        any       `json:"result,omitempty"`
 	Error         *cliError `json:"error,omitempty"`
 }
 

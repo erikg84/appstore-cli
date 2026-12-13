@@ -6,8 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 
-	"github.com/spf13/cobra"
 	"github.com/dallaslabs/appctl/core/config"
+	"github.com/spf13/cobra"
 )
 
 type diagCheck struct {
@@ -18,9 +18,9 @@ type diagCheck struct {
 }
 
 type diagResult struct {
-	Command string      `json:"command"`
-	Verdict string      `json:"verdict"`
-	Checks  []diagCheck `json:"checks"`
+	Command string         `json:"command"`
+	Verdict string         `json:"verdict"`
+	Checks  []diagCheck    `json:"checks"`
 	Summary map[string]int `json:"summary"`
 }
 

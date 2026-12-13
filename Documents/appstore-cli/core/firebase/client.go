@@ -19,8 +19,8 @@ import (
 )
 
 const (
-	analyticsScope   = "https://www.googleapis.com/auth/analytics.readonly"
-	cloudScope       = "https://www.googleapis.com/auth/cloud-platform"
+	analyticsScope = "https://www.googleapis.com/auth/analytics.readonly"
+	cloudScope     = "https://www.googleapis.com/auth/cloud-platform"
 )
 
 // Client wraps Firebase API access using a Google service account.
