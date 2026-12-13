@@ -54,5 +54,6 @@ builds use "appctl tracks <app>" instead.`,
 		},
 	}
 	cmd.Flags().IntVar(&limit, "limit", 0, "Maximum number of builds to show (0 = all)")
+	cmd.AddCommand(newBuildsWaitCmd())
 	return cmd
 }

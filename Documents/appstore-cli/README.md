@@ -139,6 +139,47 @@ appctl tracks <alias>         # Google Play release tracks
 appctl tracks venus
 ```
 
+### Releasing (upload, wait, submit, promote, rollout, status)
+
+Every command that changes a store is **dry by default**: it needs `--yes`.
+
+```bash
+# Google Play: edits.insert -> bundles.upload -> tracks.update -> edits.validate.
+# Without --yes the edit is validated and deleted (nothing goes live).
+appctl upload --store google --app venus --file app.aab --track internal \
+  [--status draft|completed] [--notes-file notes.txt | --notes "text"] [--notes-lang en-US]
+appctl upload --store google --app venus --file app.aab --track internal --dry-run   # local checks only, no network
+appctl upload --store google --app venus --file app.aab --track internal --yes       # commit
+
+# Apple: delivers the IPA with `xcrun altool --upload-app` (key via ASC_KEY_ID/ASC_ISSUER_ID/ASC_KEY_FILE)
+appctl upload --store apple --file App.ipa --validate-only   # Apple validates, nothing delivered
+appctl upload --store apple --file App.ipa --yes             # deliver
+
+# Wait for App Store Connect to finish processing the build (processingState VALID)
+appctl builds wait venus --version 2.4.0 --build 17 [--timeout 45m] [--interval 30s]
+
+# Submit for App Store review (plan only without --yes)
+appctl submit venus --version 2.4.0 --build 17 --whats-new-file notes.txt \
+  [--locale en-US] [--phased-release] [--release-type MANUAL|AFTER_APPROVAL] \
+  [--uses-non-exempt-encryption] [--skip-whats-new] [--dry-run] [--yes]
+
+# Google Play track operations (validated and discarded unless --yes)
+appctl promote --app venus --from internal --to alpha [--status draft|completed] [--yes]
+appctl rollout set --app venus --track production --percentage 10 [--yes]
+appctl rollout halt --app venus --track production [--yes]
+appctl rollout complete --app venus --track production [--yes]
+
+# Where is the release? live + pending per store
+appctl release status venus
+```
+
+Details worth knowing:
+
+- Play `--status` defaults to `completed` (internal/alpha/beta) and `draft` on `production`; the release name is the bundle's `versionName`, read from the `.aab` manifest, which must match the app's package.
+- Play refuses to replace a track that has an `inProgress`/`halted` rollout; use `rollout complete` first.
+- `submit` only acts on a version in `PREPARE_FOR_SUBMISSION` (it creates one, or renames the editable one), needs a `VALID` build, and refuses while another review submission is waiting or in review.
+- Apple has no REST endpoint for the binary: `altool` does the delivery (`--p8-file-path`, so the key is never copied or printed).
+
 ### reviews
 
 ```bash

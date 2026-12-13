@@ -33,6 +33,12 @@ All three are tied together by `go.work` at the repo root. **Do not import `cli`
 | `core/play/subscriptions.go` | Play subscriptions (`Monetization.Subscriptions`) |
 | `core/play/reports.go` | GCS pubsite bucket access (earnings, sales, stats CSVs) |
 | `core/play/users.go` | Play Console users |
+| `core/play/release.go` | Play Edits API releases: upload bundle, promote, rollout (commit only when asked) |
+| `core/play/aab.go` | Reads package/versionName/versionCode from an `.aab` base manifest (protobuf) |
+| `core/asc/request.go` | Generic JSON:API write helper (`do`) and Apple error parsing |
+| `core/asc/builds.go` | Build lookup by version+build number, `WaitForBuild` polling |
+| `core/asc/submit.go` | App Store submit flow: read-only `PlanSubmit`, mutating `ExecuteSubmit` |
+| `core/altool/altool.go` | `xcrun altool` wrapper for IPA upload/validate (redacted plan, no key output) |
 | `server/rest/router.go` | All REST route definitions |
 | `server/rest/handlers.go` | REST handler implementations |
 | `server/graphql/schema.graphql` | GraphQL schema — source of truth for queryable types |
@@ -93,6 +99,7 @@ No other files need changing — the alias propagates automatically to CLI and s
 - **IAP**: Use `Monetization.Onetimeproducts` — the old `Inappproducts` endpoint returns HTTP 403.
 - **Subscriptions**: Use `Monetization.Subscriptions`.
 - **GCS reports**: Bucket is `pubsite_prod_5992512819868906729`. Files are UTF-16 LE/BE encoded or plain UTF-8 inside ZIPs. `core/play/reports.go` handles decode automatically.
+- **Releases** (`core/play/release.go`): every change happens in one edit that is committed only with `--yes`, otherwise validated then deleted. Staged-rollout updates send the track's other releases back unchanged. Bundles over 16 MB use the library's resumable upload.
 - **Scopes needed**: `androidpublisher`, `playdeveloperreporting`, `devstorage.read_only` — all requested in `NewClient()`.
 
 ---
@@ -105,6 +112,7 @@ No other files need changing — the alias propagates automatically to CLI and s
 - Finance access requires the `746FSCD2PK` key — the older `A5Q22QH9WG` key will 403 on `/v1/salesReports` and `/v1/financeReports`.
 - Analytics installs/downloads flow uses app-scoped requests: `GET /v1/apps/{id}/analyticsReportRequests` and `POST /v1/analyticsReportRequests`.
 - The global collection endpoint `GET /v1/analyticsReportRequests` is forbidden (`GET_COLLECTION` not allowed).
+- **Submitting**: `core/asc/submit.go`. Only `PREPARE_FOR_SUBMISSION` versions are touched; reviewSubmissions (create, add item, `submitted:true`) replace the old appStoreVersionSubmissions. Plan code must stay GET-only.
 - iOS analytics requires one-time `ONGOING` request setup per app; until Apple generates instances, installs can return `no analytics instances found`.
 
 ---
@@ -125,6 +133,10 @@ ASC_KEY_FILE=~/Downloads/AuthKey_746FSCD2PK.p8 \
 ASC_ANALYTICS_KEY_FILE=~/Downloads/AuthKey_79PWD5WB3S.p8 \
 PLAY_KEY_FILE=~/Downloads/play-service-account.json \
 ./appctl-server --port 8080
+
+# Tests (run in each module: core, cli, server)
+(cd core && go vet ./... && go test ./...)
+(cd cli && go vet ./... && go test ./...)
 
 # Smoke test
 curl http://localhost:8080/health

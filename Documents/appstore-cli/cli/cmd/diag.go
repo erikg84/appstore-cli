@@ -149,6 +149,15 @@ appctl tracks   --app iss-spotter  Play release tracks
 appctl reviews  --app iss-spotter  Recent reviews (iOS + Android)
 appctl installs --app iss-spotter  Install and download stats
 
+## Release (mutating commands are dry unless --yes)
+appctl upload --store google --app venus --file app.aab --track internal [--yes]
+appctl upload --store apple --file App.ipa [--validate-only] [--yes]
+appctl builds wait venus --version 2.4.0 --build 17
+appctl submit venus --version 2.4.0 --build 17 --whats-new-file notes.txt [--yes]
+appctl promote --app venus --from internal --to alpha [--yes]
+appctl rollout set|halt|complete --app venus --track production [--percentage 10] [--yes]
+appctl release status venus     Live + pending version per store
+
 ## IAP / Subscriptions
 appctl iap            --app iss-spotter  One-time products
 appctl subscriptions  --app iss-spotter  Subscription groups
