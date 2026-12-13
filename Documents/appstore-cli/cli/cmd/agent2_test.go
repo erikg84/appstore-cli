@@ -340,8 +340,8 @@ func TestDiagnoseKeyFileWorldReadableAndDarwinLocal(t *testing.T) {
 	if c := checkOf(t, res, "credentials.asc_key_file"); c.Verdict != "warn" || !strings.Contains(c.Summary, "readable") {
 		t.Fatalf("%+v", c)
 	}
-	if c := checkOf(t, res, "local.identities"); c.Verdict != "fail" || c.ErrorCode != apperr.CodeIOSNoDistIdentity {
-		t.Fatalf("no distribution identity must fail: %+v", c)
+	if c := checkOf(t, res, "local.identities"); c.Verdict != "warn" || c.ErrorCode != apperr.CodeIOSNoDistIdentity {
+		t.Fatalf("no distribution identity must warn: %+v", c)
 	}
 	if strings.Contains(string(e.Result), "0123456789ABCDEF0123456789ABCDEF01234567") {
 		t.Fatal("identity hashes must not be printed")
@@ -600,8 +600,15 @@ func TestDiagnoseAgeRatingUnsetFails(t *testing.T) {
 	e, _, _ := run2(t, "diagnose", "venus", "--store", "apple", "-o", "json")
 	var res diagnoseResult
 	json.Unmarshal(e.Result, &res)
-	if c := checkOf(t, res, "apple.age_rating"); c.Verdict != "fail" || c.ErrorCode != apperr.CodeASCAgeRatingIncomplete {
-		t.Fatalf("%+v", c)
+	if c := checkOf(t, res, "apple.age_rating"); c.Verdict != "warn" || c.ErrorCode != apperr.CodeASCAgeRatingIncomplete {
+		t.Fatalf("unconfirmed unset field must warn: %+v", c)
+	}
+	// A past ASC_AGE_RATING_INCOMPLETE failure proves Apple blocks on it: fail.
+	journalSeed(t, journal.Record{TS: "2026-12-09T10:00:00Z", Command: "submit", App: "venus", Store: "apple", Mode: "applied", Outcome: journal.OutcomeFailed, ErrorCode: apperr.CodeASCAgeRatingIncomplete})
+	e, _, _ = run2(t, "diagnose", "venus", "--store", "apple", "-o", "json")
+	json.Unmarshal(e.Result, &res)
+	if c := checkOf(t, res, "apple.age_rating"); c.Verdict != "fail" {
+		t.Fatalf("confirmed: %+v", c)
 	}
 }
 

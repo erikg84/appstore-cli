@@ -32,6 +32,16 @@ type AgeRating struct {
 	Attributes map[string]any `json:"attributes"`
 }
 
+// optionalAgeRating are attributes that are legitimately null (regional or
+// informational); Apple does not require them for review submission.
+var optionalAgeRating = map[string]bool{
+	"developerAgeRatingInfoUrl": true, "gracRatingClassificationNumber": true, "kidsAgeBand": true,
+	"ageRatingOverride": true, "ageRatingOverrideV2": true, "koreaAgeRatingOverride": true,
+}
+
+// IsOptionalAgeRating reports whether an unset attribute is normally optional.
+func IsOptionalAgeRating(name string) bool { return optionalAgeRating[name] }
+
 // Unset returns the attribute names whose value is null, sorted.
 func (a AgeRating) Unset() []string {
 	out := []string{}
@@ -41,6 +51,17 @@ func (a AgeRating) Unset() []string {
 		}
 	}
 	sort.Strings(out)
+	return out
+}
+
+// UnsetRequired is Unset without the normally optional attributes.
+func (a AgeRating) UnsetRequired() []string {
+	out := []string{}
+	for _, k := range a.Unset() {
+		if !optionalAgeRating[k] {
+			out = append(out, k)
+		}
+	}
 	return out
 }
 

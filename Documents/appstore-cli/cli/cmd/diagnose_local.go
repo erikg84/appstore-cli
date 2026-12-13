@@ -114,8 +114,10 @@ func (d *diagnoser) checkLocalIdentities() diagnoseCheck {
 		if len(invalid) > 0 {
 			reason += "; present but invalid: " + invalid[0]
 		}
-		return failCheck(reason, apperr.CodeIOSNoDistIdentity, "no usable Distribution signing identity (with private key) in the keychain", "Import the Distribution certificate + private key (.p12) or create a new one in Xcode (Settings > Accounts > Manage Certificates).", ev,
+		c := warnCheck(reason, "no usable Distribution signing identity (with private key) in this machine's keychain: iOS archives cannot be signed HERE (fine if signing happens on another host or in CI)", "Import the Distribution certificate + private key (.p12) or create a new one in Xcode (Settings > Accounts > Manage Certificates).", ev,
 			act("appctl signing certs list", "certificates known to App Store Connect"), act("appctl errors "+apperr.CodeIOSNoDistIdentity, "cause and fix"))
+		c.ErrorCode = apperr.CodeIOSNoDistIdentity
+		return c
 	case len(invalid) > 0:
 		return warnCheck(fmt.Sprintf("%d Distribution identity(ies) valid; %d identity(ies) present but invalid: %s", dist, len(invalid), invalid[0]), "an expired or invalid signing identity is still installed, which can make Xcode pick the wrong one",
 			"Remove the invalid identity from the keychain (Keychain Access).", ev)

@@ -18,7 +18,8 @@ type ageRatingResult struct {
 	AppInfoState  string         `json:"app_info_state"`
 	DeclarationID string         `json:"declaration_id"`
 	Fields        map[string]any `json:"fields"`
-	Unset         []string       `json:"unset"`
+	Unset         []string       `json:"unset"`          // unset and normally required
+	UnsetOptional []string       `json:"unset_optional"` // unset but normally optional (regional/informational)
 	Mode          string         `json:"mode,omitempty"` // dry-run | applied (set)
 	Field         string         `json:"field,omitempty"`
 	Previous      any            `json:"previous,omitempty"`
@@ -78,7 +79,7 @@ refuses review submission while any is unset (ASC_AGE_RATING_INCOMPLETE). Read-o
 			if err != nil {
 				return die(err)
 			}
-			res := ageRatingResult{App: alias, AppInfoID: info.ID, AppInfoState: info.State, DeclarationID: ar.ID, Fields: ar.Attributes, Unset: ar.Unset()}
+			res := ageRatingResult{App: alias, AppInfoID: info.ID, AppInfoState: info.State, DeclarationID: ar.ID, Fields: ar.Attributes, Unset: ar.UnsetRequired(), UnsetOptional: diffStrings(ar.Unset(), ar.UnsetRequired())}
 			if len(res.Unset) > 0 {
 				warn("AGE_RATING_UNSET", "unset age-rating field(s): "+strings.Join(res.Unset, ", ")+"; set them with `appctl age-rating set`")
 			}
@@ -158,14 +159,14 @@ INFREQUENT_OR_MILD, FREQUENT_OR_INTENSE). Journaled.`,
 				return apperr.Newf(apperr.CodeASCStateError, "refused: age-rating field %s already has the value %v; pass --force to overwrite it (nothing was changed)", field, prev)
 			}
 			val := parseAgeValue(value)
-			res := ageRatingResult{App: alias, AppInfoID: info.ID, AppInfoState: info.State, DeclarationID: ar.ID, Fields: ar.Attributes, Unset: ar.Unset(), Field: field, Previous: prev, Value: val, Mode: "dry-run"}
+			res := ageRatingResult{App: alias, AppInfoID: info.ID, AppInfoState: info.State, DeclarationID: ar.ID, Fields: ar.Attributes, Unset: ar.UnsetRequired(), UnsetOptional: diffStrings(ar.Unset(), ar.UnsetRequired()), Field: field, Previous: prev, Value: val, Mode: "dry-run"}
 			if yes && !dryRun {
 				if err := client.SetAgeRatingAttribute(ar.ID, field, val); err != nil {
 					return die(err)
 				}
 				res.Mode, res.Applied = "applied", true
 				res.Fields[field] = val
-				res.Unset = ar.Unset()
+				res.Unset = ar.UnsetRequired()
 				res.Summary = fmt.Sprintf("set %s=%v on appInfo %s (was %v)", field, val, info.ID, prev)
 				setMode(envelope.ModeApplied)
 				note("age-rating " + field + " set")

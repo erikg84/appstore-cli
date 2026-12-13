@@ -22,7 +22,8 @@
     },
     "unset": [
       "socialMedia"
-    ]
+    ],
+    "unset_optional": []
   },
   "schema_version": "2",
   "verdict": "warn",

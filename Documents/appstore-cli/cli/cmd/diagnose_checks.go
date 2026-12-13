@@ -532,7 +532,7 @@ func (d *diagnoser) checkReviewSubmissions() diagnoseCheck {
 		}
 		switch s.State {
 		case "WAITING_FOR_REVIEW", "IN_REVIEW":
-			blockers = append(blockers, fmt.Sprintf("submission %s (%s) is %s", s.ID, strings.Join(vs, ","), s.State))
+			blockers = append(blockers, fmt.Sprintf("submission %s%s is %s", s.ID, ifThen(len(vs) > 0, " ("+strings.Join(vs, ",")+")"), s.State))
 		case "UNRESOLVED_ISSUES":
 			rejected = append(rejected, strings.Join(vs, ","))
 		case "READY_FOR_REVIEW":
@@ -1238,13 +1238,23 @@ func (d *diagnoser) checkAgeRating() diagnoseCheck {
 		if err != nil {
 			return d.fromErr(err, "apple", "read the age rating declaration")
 		}
-		unset := ar.Unset()
-		ev := map[string]any{"app_info_id": i.ID, "declaration_id": ar.ID, "fields": len(ar.Attributes), "unset": unset}
+		unset := ar.UnsetRequired()
+		ev := map[string]any{"app_info_id": i.ID, "declaration_id": ar.ID, "fields": len(ar.Attributes), "unset": unset, "unset_optional": diffStrings(ar.Unset(), unset)}
 		if len(unset) > 0 {
-			c := failCheck("age rating has unset field(s): "+strings.Join(unset, ", "), apperr.CodeASCAgeRatingIncomplete,
-				"the age rating questionnaire is incomplete ("+strings.Join(unset, ", ")+"); App Store Connect refuses the review submission with a misleading 'This resource cannot be reviewed'",
-				"Set each unset field: `appctl age-rating set "+d.alias+" --field "+unset[0]+" --value false --yes` (true if the app has that content).", ev,
-				act("appctl age-rating get "+d.alias, "all age-rating fields"), act("appctl errors "+apperr.CodeASCAgeRatingIncomplete, "cause and fix"))
+			// A past or pasted ASC_AGE_RATING_INCOMPLETE proves Apple blocks on it: fail. Otherwise Apple
+			// may still accept it (the required set changes over time), so it is a warning.
+			confirmed := d.unresolvedFailures()[apperr.CodeASCAgeRatingIncomplete] > 0 || (d.matched != nil && d.matched.Code == apperr.CodeASCAgeRatingIncomplete)
+			sum := "age rating has unset field(s): " + strings.Join(unset, ", ")
+			cause := "the age rating questionnaire has unset field(s) (" + strings.Join(unset, ", ") + "); App Store Connect can refuse the review submission with a misleading 'This resource cannot be reviewed'"
+			fix := "Set each unset field: `appctl age-rating set " + d.alias + " --field " + unset[0] + " --value false --yes` (true if the app has that content)."
+			na := []apperr.NextAction{act("appctl age-rating get "+d.alias, "all age-rating fields"), act("appctl errors "+apperr.CodeASCAgeRatingIncomplete, "cause and fix")}
+			var c diagnoseCheck
+			if confirmed {
+				c = failCheck(sum, apperr.CodeASCAgeRatingIncomplete, cause, fix, ev, na...)
+			} else {
+				c = warnCheck(sum, cause, fix, ev, na...)
+				c.ErrorCode = apperr.CodeASCAgeRatingIncomplete
+			}
 			c.NetworkCall = true
 			return c
 		}
@@ -1286,4 +1296,18 @@ func (d *diagnoser) checkUnansweredReviews() diagnoseCheck {
 	}
 	c.NetworkCall = true
 	return c
+}
+
+func diffStrings(all, remove []string) []string {
+	rm := map[string]bool{}
+	for _, r := range remove {
+		rm[r] = true
+	}
+	out := []string{}
+	for _, a := range all {
+		if !rm[a] {
+			out = append(out, a)
+		}
+	}
+	return out
 }
