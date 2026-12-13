@@ -167,5 +167,6 @@ BUILD shows the build number (App Store) or the version codes (Play). Read-only.
 			})
 		},
 	})
+	cmd.AddCommand(newReleaseRun(), newReleaseResume(), newReleaseRuns(), newReleaseAbort(), newReleaseVerify())
 	return cmd
 }

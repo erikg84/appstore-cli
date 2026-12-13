@@ -456,3 +456,14 @@ func contains(list []string, want string) bool {
 	}
 	return false
 }
+
+// DeleteEdit deletes an open (uncommitted) edit; a missing edit is not an error.
+// appctl always deletes its own uncommitted edits; this exists to clean up an
+// edit a crashed run recorded.
+func (c *Client) DeleteEdit(ctx context.Context, pkg, editID string) error {
+	err := c.service.Edits.Delete(pkg, editID).Context(ctx).Do()
+	if err != nil && isNotFound(err) {
+		return nil
+	}
+	return err
+}

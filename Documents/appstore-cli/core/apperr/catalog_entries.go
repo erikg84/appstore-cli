@@ -3,7 +3,7 @@ package apperr
 // buildCatalog is the seed catalog. Many entries come from real incidents in
 // this project (the Example text is what the upstream really said).
 func buildCatalog() []*Entry {
-	return []*Entry{
+	return append(releaseEntries(), []*Entry{
 		// ───────────────────────── local / usage ─────────────────────────
 		{
 			Code: CodeUsageError, Category: CatUsage, Store: "local",
@@ -883,5 +883,5 @@ func buildCatalog() []*Entry {
 			NextActions: []NextAction{na("appctl errors --match \"<paste error.message>\"", "search the catalog by text"), na("appctl diag", "rule out credentials/connectivity")},
 			Example:     `something unexpected happened`,
 		},
-	}
+	}...)
 }

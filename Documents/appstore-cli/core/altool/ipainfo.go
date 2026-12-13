@@ -41,19 +41,7 @@ func ReadIPAInfo(path string) (IPAInfo, error) {
 		if err != nil {
 			return info, err
 		}
-		if strings.HasPrefix(string(data), "bplist00") {
-			if dict, ok := parseBplist(data); ok {
-				info.BundleID, info.Version, info.Build = dict["CFBundleIdentifier"], dict["CFBundleShortVersionString"], dict["CFBundleVersion"]
-			}
-		} else {
-			get := func(key string) string {
-				if m := xmlKey(key).FindSubmatch(data); m != nil {
-					return string(m[1])
-				}
-				return ""
-			}
-			info.BundleID, info.Version, info.Build = get("CFBundleIdentifier"), get("CFBundleShortVersionString"), get("CFBundleVersion")
-		}
+		info = ParseInfoPlist(data)
 		return info, nil
 	}
 	return info, nil
@@ -145,4 +133,23 @@ func itoa(n int) string {
 		n /= 10
 	}
 	return string(buf[i:])
+}
+
+// ParseInfoPlist reads bundle id, version and build from an Info.plist (XML or binary).
+func ParseInfoPlist(data []byte) IPAInfo {
+	var info IPAInfo
+	if strings.HasPrefix(string(data), "bplist00") {
+		if dict, ok := parseBplist(data); ok {
+			info.BundleID, info.Version, info.Build = dict["CFBundleIdentifier"], dict["CFBundleShortVersionString"], dict["CFBundleVersion"]
+		}
+		return info
+	}
+	get := func(key string) string {
+		if m := xmlKey(key).FindSubmatch(data); m != nil {
+			return string(m[1])
+		}
+		return ""
+	}
+	info.BundleID, info.Version, info.Build = get("CFBundleIdentifier"), get("CFBundleShortVersionString"), get("CFBundleVersion")
+	return info
 }
