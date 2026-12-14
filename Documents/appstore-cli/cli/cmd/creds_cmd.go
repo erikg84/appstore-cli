@@ -532,7 +532,10 @@ func credsStatusOne(ctx context.Context, host string, items []credItem) credsHos
 	h.Platform = goos + "/" + goarch
 	stores := storesOf(items)
 	var r procResult
-	if goos == "windows" {
+	if isLocalHost(host) && goos == "windows" {
+		// the local Windows host is read directly: no bash/WSL, no ssh to itself
+		r = procResult{Tail: localWinStatusTail(ctx, items, stores, newWinLocalProbe())}
+	} else if goos == "windows" {
 		r, err = winScriptRun(ctx, host, "appctl-creds-status.cmd", winStatusScript(items, stores))
 	} else {
 		r, err = hostRun(ctx, host, posixStatusScript(items, stores))

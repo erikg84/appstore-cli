@@ -108,3 +108,75 @@ func TestSelfCredsStatusDefaultsToLocalHost(t *testing.T) {
 		t.Fatalf("push without --hosts must be a usage error, exit %d", code)
 	}
 }
+
+type fakeWinProbe struct {
+	files map[string]bool
+	env   map[string]bool
+	acl   string
+	calls []string
+}
+
+func (f *fakeWinProbe) Home() string { return `C:\Users\erik` }
+func (f *fakeWinProbe) Exists(p string) bool {
+	f.calls = append(f.calls, "exists "+p)
+	return f.files[strings.ReplaceAll(p, "/", `\`)]
+}
+func (f *fakeWinProbe) UserEnvSet(n string) bool { return f.env[n] }
+func (f *fakeWinProbe) Icacls(string) string     { return f.acl }
+func (f *fakeWinProbe) Diagnose(ctx context.Context, store string) (string, error) {
+	return `{"result":{"checks":[{"name":"credentials.asc","verdict":"pass"},{"name":"other.x","verdict":"fail"}]}}`, nil
+}
+
+// The local Windows host is detected from the Go runtime and read directly: no uname, no bash, no WSL, no ssh.
+func TestSelfCredsStatusLocalWindowsNeedsNoShell(t *testing.T) {
+	newFixture(t)
+	useCredsSource(t)
+	oldPlat, oldProbe := localPlatform, newWinLocalProbe
+	t.Cleanup(func() { localPlatform, newWinLocalProbe = oldPlat, oldProbe })
+	localPlatform = func() (string, string) { return "windows", "amd64" }
+	probe := &fakeWinProbe{
+		files: map[string]bool{},
+		env:   map[string]bool{"ASC_KEY_FILE": true, "ASC_KEY_ID": true, "ASC_ISSUER_ID": true, "PLAY_KEY_FILE": true, "ASC_ANALYTICS_KEY_FILE": true, "ASC_ANALYTICS_KEY_ID": true, "ASC_ANALYTICS_ISSUER_ID": true},
+		acl:   `C:\Users\erik\.config\appctl NT AUTHORITY\SYSTEM:(F)`,
+	}
+	for _, f := range []string{"asc-key.p8", "play-service-account.json", "asc-analytics-key.p8"} {
+		probe.files[`C:\Users\erik\.config\appctl\keys\`+f] = true
+	}
+	probe.files[`C:\Users\erik\.config\appctl\env.cmd`] = true
+	newWinLocalProbe = func() winLocalProbe { return probe }
+	// any attempt to shell out (bash, ssh, uname) would be a regression: fail the test on it
+	cf := useCredFleet(t, map[string]*credHost{})
+	env, code := runJSON(t, "self", "creds", "status")
+	if code != 0 {
+		t.Fatalf("status: %d %v", code, mustJSON(env))
+	}
+	hs := credHostsByAlias(resultOf(t, env))
+	for _, h := range hs {
+		m := h
+		if m["status"] == "unreachable" || m["platform"] != "windows/amd64" || m["status"] != "ok" {
+			t.Fatalf("local windows host: %v", mustJSON(m))
+		}
+	}
+	for _, c := range cf.log {
+		if strings.Contains(c, "bash") || strings.Contains(c, "ssh") || strings.Contains(c, "uname") {
+			t.Fatalf("the local Windows host must not be probed through a shell: %s", c)
+		}
+	}
+	// a missing key file and an open keys directory are reported, still without a shell
+	delete(probe.files, `C:\Users\erik\.config\appctl\keys\asc-key.p8`)
+	probe.acl = `C:\Users\erik\.config\appctl BUILTIN\Users:(RX)`
+	env, _ = runJSON(t, "self", "creds", "status")
+	if !strings.Contains(mustJSON(env["result"]), "does not exist") {
+		t.Fatalf("missing key file must be reported: %v", mustJSON(env["result"]))
+	}
+}
+
+func TestDetectPlatformLocalUsesRuntime(t *testing.T) {
+	old := localPlatform
+	t.Cleanup(func() { localPlatform = old })
+	localPlatform = func() (string, string) { return "windows", "arm64" }
+	goos, goarch, err := detectPlatform(context.Background(), "local")
+	if err != nil || goos != "windows" || goarch != "arm64" {
+		t.Fatalf("local platform: %s/%s %v", goos, goarch, err)
+	}
+}

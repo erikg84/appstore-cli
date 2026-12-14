@@ -296,6 +296,11 @@ func (e unsupportedOSError) Error() string {
 }
 
 func detectPlatform(ctx context.Context, host string) (goos, goarch string, err error) {
+	if isLocalHost(host) {
+		// the local host is known from the Go runtime: never probe it with uname/ver (no WSL on a Windows box)
+		goos, goarch = localPlatform()
+		return goos, goarch, nil
+	}
 	// Windows first: its default shell answers plain `ver`; a POSIX host does not. (Probing uname first
 	// could hit a WSL or Git bash on a Windows box and mislabel it Linux.)
 	w, werr := hostExec(ctx, host, "ver")
