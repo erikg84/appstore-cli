@@ -135,16 +135,19 @@ type AppUser struct {
 type AppMetrics struct {
 	AppID      string `json:"app_id"`
 	PeriodDays int    `json:"period_days"`
-	DAU        int    `json:"dau"`
-	MAU        int    `json:"mau"`
+	// Counts are null when GA4 returned no rows (no data), never 0; a real 0 from a returned row stays 0.
+	DAU *int `json:"dau"`
+	MAU *int `json:"mau"`
 	// Retention and crash-free are null when the source did not compute them (0 would read as "everyone left").
 	RetentionD1        *float64 `json:"retention_d1"`
 	RetentionD7        *float64 `json:"retention_d7"`
 	RetentionD30       *float64 `json:"retention_d30"`
-	AvgSessionDuration float64  `json:"avg_session_duration_s"`
+	AvgSessionDuration *float64 `json:"avg_session_duration_s"`
 	CrashFreeRate      *float64 `json:"crash_free_rate"`
-	RevenueUSD         float64  `json:"revenue_usd"`
-	ARPUUSD            float64  `json:"arpu_usd"`
+	RevenueUSD         *float64 `json:"revenue_usd"`
+	ARPUUSD            *float64 `json:"arpu_usd"`
+	// NoData is true when the property received no events in the window (GA4 returned no rows).
+	NoData bool `json:"no_data,omitempty"`
 	// NotComputed names the fields that are null because the GA4 report does not provide them.
 	NotComputed []string `json:"not_computed,omitempty"`
 }
@@ -170,4 +173,6 @@ type RevenueData struct {
 	Trend7d          float64          `json:"trend_7d"`
 	Trend30d         float64          `json:"trend_30d"`
 	ByCountry        []map[string]any `json:"by_country"`
+	// NoData is true when GA4 returned no rows: the totals are then absent, not zero.
+	NoData bool `json:"no_data,omitempty"`
 }

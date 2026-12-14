@@ -94,6 +94,7 @@ func parseMetrics(data map[string]any, days int) store.AppMetrics {
 	rows, _ := data["rows"].([]any)
 	headers, _ := data["metricHeaders"].([]any)
 	if len(rows) == 0 {
+		m.NoData = true // no rows means no data, not zero users: counts stay null
 		return m
 	}
 	idx := map[string]int{}
@@ -116,18 +117,19 @@ func parseMetrics(data map[string]any, days int) store.AppMetrics {
 		fmt.Sscanf(v, "%f", &f)
 		return f
 	}
-	m.DAU = int(get("activeUsers"))
-	m.MAU = int(get("active28DayUsers"))
+	dau, mau := int(get("activeUsers")), int(get("active28DayUsers"))
+	m.DAU, m.MAU = &dau, &mau
 	if _, ok := idx["crashFreeUsersRate"]; ok {
 		v := get("crashFreeUsersRate")
 		m.CrashFreeRate = &v
 	} else {
 		m.NotComputed = append(m.NotComputed, "crash_free_rate")
 	}
-	m.AvgSessionDuration = get("averageSessionDuration")
-	m.RevenueUSD = get("totalRevenue")
-	if m.MAU > 0 {
-		m.ARPUUSD = m.RevenueUSD / float64(m.MAU)
+	avg, rev := get("averageSessionDuration"), get("totalRevenue")
+	m.AvgSessionDuration, m.RevenueUSD = &avg, &rev
+	if mau > 0 {
+		arpu := rev / float64(mau)
+		m.ARPUUSD = &arpu
 	}
 	return m
 }
@@ -181,6 +183,7 @@ func (c *Client) GetRevenue(ga4PropertyID string, days int) (store.RevenueData, 
 	r := store.RevenueData{Period: fmt.Sprintf("%dd", days)}
 	rows, _ := data["rows"].([]any)
 	if len(rows) == 0 {
+		r.NoData = true
 		return r, nil
 	}
 	rm, _ := rows[0].(map[string]any)

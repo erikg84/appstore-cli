@@ -21,6 +21,8 @@ type fbFake struct {
 	projects []string
 
 	adcOK       bool
+	noRows      bool
+	zeroRow     bool
 	noProps     bool
 	crashStatus int
 	crashBody   string
@@ -36,6 +38,10 @@ func useFirebase(t *testing.T) *fbFake {
 		f.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case strings.HasSuffix(r.URL.Path, ":runReport") && f.noRows:
+			io.WriteString(w, `{"metricHeaders":[{"name":"activeUsers"}],"rowCount":0}`)
+		case strings.HasSuffix(r.URL.Path, ":runReport") && f.zeroRow:
+			io.WriteString(w, `{"metricHeaders":[{"name":"activeUsers"},{"name":"active28DayUsers"},{"name":"averageSessionDuration"},{"name":"totalRevenue"}],"rows":[{"metricValues":[{"value":"0"},{"value":"0"},{"value":"0"},{"value":"0"}]}]}`)
 		case strings.HasSuffix(r.URL.Path, ":runReport"):
 			io.WriteString(w, `{"metricHeaders":[{"name":"totalRevenue"},{"name":"purchaseRevenue"},{"name":"totalAdRevenue"}],"rows":[{"metricValues":[{"value":"12.5"},{"value":"10"},{"value":"2.5"}]}]}`)
 		case strings.HasSuffix(r.URL.Path, "/androidApps"):
@@ -249,5 +255,35 @@ func TestFirebaseMetricsRetentionIsNullNotZero(t *testing.T) {
 	}
 	if code != 0 || !strings.Contains(mustJSON(env["warnings"]), "METRICS_NOT_COMPUTED") || !strings.Contains(mustJSON(r["not_computed"]), "retention_d30") {
 		t.Fatalf("warning: %d %v", code, mustJSON(env))
+	}
+}
+
+// GA4 "no rows" means no data, not zero users; a real 0 from a returned row stays 0.
+func TestFirebaseMetricsNoRowsIsNullNotZero(t *testing.T) {
+	newFixture(t)
+	t.Setenv("FIREBASE_APPS_FILE", filepath.Join(t.TempDir(), "none.json"))
+	t.Setenv("APPCTL_GA4_PROPERTY_VENUS", "424242424")
+	f := useFirebase(t)
+	f.noRows = true
+	env, code := runJSON(t, "firebase", "metrics", "--app", "venus")
+	r := resultOf(t, env)
+	for _, k := range []string{"dau", "mau", "avg_session_duration_s", "revenue_usd", "arpu_usd"} {
+		if v, present := r[k]; !present || v != nil {
+			t.Fatalf("%s must be null on a report without rows, got %v (present=%v)", k, v, present)
+		}
+	}
+	if code != 0 || r["no_data"] != true || !strings.Contains(mustJSON(env["warnings"]), "GA4_NO_DATA") {
+		t.Fatalf("no rows: %d %v", code, mustJSON(env))
+	}
+	env, _ = runJSON(t, "firebase", "revenue", "--app", "venus")
+	if resultOf(t, env)["no_data"] != true || !strings.Contains(mustJSON(env["warnings"]), "GA4_NO_DATA") {
+		t.Fatalf("revenue without rows: %v", mustJSON(env))
+	}
+	// a returned row with real zeros stays 0 and does not warn GA4_NO_DATA
+	f.noRows, f.zeroRow = false, true
+	env, code = runJSON(t, "firebase", "metrics", "--app", "venus")
+	r = resultOf(t, env)
+	if code != 0 || r["dau"] != 0.0 || r["mau"] != 0.0 || r["revenue_usd"] != 0.0 || r["no_data"] != nil || strings.Contains(mustJSON(env["warnings"]), "GA4_NO_DATA") {
+		t.Fatalf("real zero: %d %v", code, mustJSON(env))
 	}
 }

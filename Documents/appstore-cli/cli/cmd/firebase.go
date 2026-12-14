@@ -75,7 +75,9 @@ func newFirebaseMetricsCmd() *cobra.Command {
 				return die(firebaseErr(apperr.CodeFirebaseAPI, tgt.Project, err))
 			}
 			metrics.AppID = appCfg.PlayPackage
-			if len(metrics.NotComputed) > 0 {
+			if metrics.NoData {
+				warn("GA4_NO_DATA", "the GA4 property "+tgt.Property+" received no events in the last "+fmt.Sprint(days)+" days (the report has no rows): counts are null, not 0; a property linked recently needs up to 24-48 hours before data shows")
+			} else if len(metrics.NotComputed) > 0 {
 				warn("METRICS_NOT_COMPUTED", "these fields are null, not zero, because GA4 does not compute them here: "+strings.Join(metrics.NotComputed, ", ")+" (retention needs a GA4 cohort exploration, not runReport)")
 			}
 
@@ -91,16 +93,28 @@ func newFirebaseMetricsCmd() *cobra.Command {
 
 func printMetricsTable(m store.AppMetrics) {
 	fmt.Printf("App:            %s (%d day window)\n", m.AppID, m.PeriodDays)
-	fmt.Printf("DAU:            %d\n", m.DAU)
-	fmt.Printf("MAU:            %d\n", m.MAU)
+	numOrNA := func(v *int) string {
+		if v == nil {
+			return "n/a (no data)"
+		}
+		return fmt.Sprint(*v)
+	}
+	fmt.Printf("DAU:            %s\n", numOrNA(m.DAU))
+	fmt.Printf("MAU:            %s\n", numOrNA(m.MAU))
 	if m.CrashFreeRate != nil {
 		fmt.Printf("Crash-free:     %.2f%%\n", *m.CrashFreeRate*100)
 	} else {
 		fmt.Println("Crash-free:     n/a (not computed)")
 	}
-	fmt.Printf("Avg session:    %.1fs\n", m.AvgSessionDuration)
-	fmt.Printf("Revenue:        $%.2f\n", m.RevenueUSD)
-	fmt.Printf("ARPU:           $%.4f\n", m.ARPUUSD)
+	if m.AvgSessionDuration != nil {
+		fmt.Printf("Avg session:    %.1fs\n", *m.AvgSessionDuration)
+	}
+	if m.RevenueUSD != nil {
+		fmt.Printf("Revenue:        $%.2f\n", *m.RevenueUSD)
+	}
+	if m.ARPUUSD != nil {
+		fmt.Printf("ARPU:           $%.4f\n", *m.ARPUUSD)
+	}
 }
 
 // ── firebase crashes ──────────────────────────────────────────────────────────
@@ -220,6 +234,9 @@ func newFirebaseRevenueCmd() *cobra.Command {
 			}
 			result.AppID = appCfg.PlayPackage
 			result.Period = period
+			if result.NoData {
+				warn("GA4_NO_DATA", "the GA4 property "+tgt.Property+" received no events in the period (the report has no rows): the totals are absent, not 0")
+			}
 			return render(result, func() { printRevenueTable(result) })
 		},
 	}
