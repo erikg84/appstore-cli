@@ -241,7 +241,7 @@ var gitSHA = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 // sourceBuild reads the commit and dirty state of the checkout (best effort; empty when git is absent).
 func sourceBuild(ctx context.Context, src, version string) selfBuild {
 	b := selfBuild{Version: version, Source: src}
-	if r, err := runProc(ctx, procSpec{Dir: src, Name: "git", Args: []string{"rev-parse", "HEAD"}, Quiet: true}); err == nil {
+	if r, err := runProc(ctx, procSpec{Dir: src, Name: "git", Args: []string{"rev-parse", "--short=12", "HEAD"}, Quiet: true}); err == nil {
 		if sha := lastLine(strings.TrimSpace(r.Tail)); gitSHA.MatchString(sha) {
 			b.Commit = sha
 		}

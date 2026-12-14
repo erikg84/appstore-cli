@@ -45,6 +45,10 @@ func buildCommit() string {
 // buildID is what `appctl --version` prints: version plus commit, so a rollout can be verified.
 func buildID() string {
 	if c := buildCommit(); c != "" {
+		// 12 hex chars: a full 40-hex sha is redacted from process output as secret-shaped
+		if len(c) > 12 {
+			c = c[:12]
+		}
 		return appctlVersion() + " commit " + c
 	}
 	return appctlVersion()
