@@ -581,3 +581,53 @@ func TestCredSourceValidation(t *testing.T) {
 		t.Fatalf("broken source: %d %v", code, env["error"])
 	}
 }
+
+// TestCredsHashToolFormats puts fake hash tools first on PATH: a BSD-style sha256sum must be parsed, an unusable
+// tool skipped, and "no tool works" must be reported instead of compared.
+func TestCredsHashToolFormats(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "k.p8")
+	_ = os.WriteFile(file, []byte(secretKeyText), 0o600)
+	want, _ := sha256File(file)
+	fake := t.TempDir()
+	put := func(name, body string) {
+		_ = os.WriteFile(filepath.Join(fake, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755)
+	}
+	run := func() string {
+		c := exec.Command("bash", "-s")
+		c.Env = []string{"PATH=" + fake + ":/usr/bin:/bin", "HOME=" + dir}
+		c.Stdin = strings.NewReader(posixHashFunc + "hashf " + file + "\n")
+		out, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	// shasum broken, sha256sum prints the BSD format "SHA256 (file) = <digest>" in upper case
+	put("shasum", "echo 'usage: shasum [OPTION]'; exit 1")
+	put("sha256sum", "echo \"SHA256 ($1) = $(echo "+strings.ToUpper(want)+")\"")
+	if got := run(); got != want {
+		t.Fatalf("BSD-style sha256sum: got %q want %q", got, want)
+	}
+	// sha256sum printing garbage is skipped in favor of the next tool (openssl is real on this host)
+	put("sha256sum", "echo not-a-digest")
+	if _, err := exec.LookPath("openssl"); err == nil {
+		if got := run(); got != want {
+			t.Fatalf("garbage sha256sum must be skipped: got %q", got)
+		}
+	}
+	// nothing usable: a clear message, never a bogus digest
+	put("openssl", "echo broken")
+	put("sha256", "echo broken")
+	if got := run(); !strings.HasPrefix(got, "NOHASH(tried: shasum, sha256sum, openssl, sha256)") {
+		t.Fatalf("no tool: %q", got)
+	}
+	// the Go side never accepts a malformed value as a digest
+	if digestOf("SHA256 (x) = nothex") != "" || digestOf("ab cd") != "" {
+		t.Fatal("malformed output must not parse as a digest")
+	}
+	spaced := strings.Join(regexp.MustCompile("..").FindAllString(want, -1), " ")
+	if digestOf(spaced) != want || parseSHAs("SHA k.p8=" + strings.ToUpper(want))["k.p8"] != want {
+		t.Fatal("spaced (old certutil) and upper-case digests must normalize")
+	}
+}

@@ -184,6 +184,11 @@ func winFilesOf(items []credItem) []string {
 
 // ---- POSIX scripts ----------------------------------------------------------
 
+// posixHashFunc tries each tool in order and accepts the first whose output contains a 64-hex digest, whatever the
+// format ("hash  file", "SHA256 (file) = hash"). A non-GNU sha256sum (mac-studio: /sbin/sha256sum) is skipped, not trusted.
+const posixHashFunc = `hashf() { f="$1"; for t in "shasum -a 256" "sha256sum" "openssl dgst -sha256" "sha256"; do c="${t%% *}"; command -v "$c" >/dev/null 2>&1 || continue; h=$($t "$f" 2>/dev/null | grep -Eo '[0-9a-fA-F]{64}' | head -1); if [ -n "$h" ]; then echo "$h" | tr 'A-F' 'a-f'; return 0; fi; done; echo "NOHASH(tried: shasum, sha256sum, openssl, sha256)"; return 0; }
+`
+
 func posixPrepScript() string {
 	return `# appctl-creds-op: prep
 set -e
@@ -200,7 +205,7 @@ echo "PREP_OK"
 func posixFinalizeScript(items []credItem) string {
 	var b strings.Builder
 	b.WriteString("# appctl-creds-op: finalize\nset -e\numask 077\nD=\"$HOME/.config/appctl\"\nK=\"$D/keys\"\nchmod 700 \"$D\" \"$K\"\n")
-	b.WriteString(`hashf() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }` + "\n")
+	b.WriteString(posixHashFunc)
 	for _, it := range items {
 		if it.File {
 			fmt.Fprintf(&b, "chmod 600 \"$K/%s\"; echo \"SHA %s=$(hashf \"$K/%s\")\"\n", it.Remote, it.Remote, it.Remote)
@@ -420,11 +425,25 @@ func parseSHAs(tail string) map[string]string {
 		l = strings.TrimSpace(l)
 		if strings.HasPrefix(l, "SHA ") {
 			if i := strings.Index(l, "="); i > 4 {
-				m[l[4:i]] = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(l[i+1:]), " ", ""))
+				m[l[4:i]] = digestOf(l[i+1:])
 			}
 		}
 	}
 	return m
+}
+
+var reDigest = regexp.MustCompile(`[0-9a-fA-F]{64}`)
+
+// digestOf returns the first 64-hex digest in s (spaces between byte pairs, as old certutil prints, are ignored),
+// or "" when there is none, so a malformed tool output can never compare equal to a real digest.
+func digestOf(s string) string {
+	if m := reDigest.FindString(s); m != "" {
+		return strings.ToLower(m)
+	}
+	if m := reDigest.FindString(strings.ReplaceAll(s, " ", "")); m != "" {
+		return strings.ToLower(m)
+	}
+	return ""
 }
 
 func modeSafe(m string) bool {
@@ -588,6 +607,9 @@ func credsPushOne(ctx context.Context, host string, items []credItem, o credsOpt
 	for name, sum := range want {
 		if got[name] != sum {
 			credsRollbackFiles(ctx, host, items, win)
+			if strings.Contains(r.Tail, "NOHASH") {
+				return fail("no sha256 tool on the host produced a valid 64-hex digest for " + name + " (tried shasum -a 256, sha256sum, openssl dgst -sha256, sha256); the copy was removed")
+			}
 			return fail("sha256 of the copied key " + name + " differs from the local file (or could not be computed); the copy was removed")
 		}
 	}
