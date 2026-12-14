@@ -232,3 +232,22 @@ func TestFirebaseCrashesV1alpha(t *testing.T) {
 		t.Fatalf("disabled: %d %v", code, mustJSON(env["error"]))
 	}
 }
+
+// Retention is not computed by GA4 runReport: it is null with a warning, never 0.
+func TestFirebaseMetricsRetentionIsNullNotZero(t *testing.T) {
+	newFixture(t)
+	t.Setenv("FIREBASE_APPS_FILE", filepath.Join(t.TempDir(), "none.json"))
+	t.Setenv("APPCTL_GA4_PROPERTY_VENUS", "424242424")
+	useFirebase(t)
+	env, code := runJSON(t, "firebase", "metrics", "--app", "venus")
+	r := resultOf(t, env)
+	for _, k := range []string{"retention_d1", "retention_d7", "retention_d30", "crash_free_rate"} {
+		v, present := r[k]
+		if !present || v != nil {
+			t.Fatalf("%s must be null, got %v (present=%v)", k, v, present)
+		}
+	}
+	if code != 0 || !strings.Contains(mustJSON(env["warnings"]), "METRICS_NOT_COMPUTED") || !strings.Contains(mustJSON(r["not_computed"]), "retention_d30") {
+		t.Fatalf("warning: %d %v", code, mustJSON(env))
+	}
+}

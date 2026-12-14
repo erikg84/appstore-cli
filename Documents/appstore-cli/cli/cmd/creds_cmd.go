@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 
+	"github.com/dallaslabs/appctl/core/admob"
 	"github.com/dallaslabs/appctl/core/apperr"
 	"github.com/dallaslabs/appctl/core/config"
 	"github.com/dallaslabs/appctl/core/envelope"
@@ -53,6 +55,19 @@ func credSources(only string) (items []credItem, problems []string) {
 	if only == "" || only == "google" {
 		add(credItem{Name: "PLAY_KEY_FILE", Store: "google", File: true, Remote: "play-service-account.json", Local: c.PlayKeyFile})
 	}
+	if only == "" || only == "admob" {
+		client := strings.TrimSpace(os.Getenv("ADMOB_CLIENT_FILE"))
+		if client == "" {
+			home, _ := os.UserHomeDir()
+			client = filepath.Join(home, ".config", "appctl", "keys", "admob-client.json")
+		}
+		token := admob.TokenFile()
+		// optional in the default set: only hosts that have been authorized for AdMob distribute it
+		if only == "admob" || fileExists(client) || fileExists(token) {
+			add(credItem{Name: "ADMOB_CLIENT_FILE", Store: "admob", File: true, Remote: "admob-client.json", Local: client, Optional: only != "admob"})
+			add(credItem{Name: "ADMOB_TOKEN_FILE", Store: "admob", File: true, Remote: "admob-token.json", Local: token, Optional: only != "admob"})
+		}
+	}
 	for _, it := range items {
 		switch {
 		case it.File && !fileExists(it.Local):
@@ -89,7 +104,7 @@ func itemNames(items []credItem) []string {
 
 func storesOf(items []credItem) []string {
 	var out []string
-	for _, s := range []string{"apple", "google"} {
+	for _, s := range []string{"apple", "google", "admob"} {
 		for _, it := range items {
 			if it.Store == s {
 				out = append(out, s)
@@ -292,21 +307,36 @@ echo "ENVFILE=$([ -f "$D/env" ] && echo yes || echo no)"
 echo "KEYSDIR_MODE=$(mode "$D/keys")"
 for f in .zshenv .profile .bash_profile; do if [ -f "$HOME/$f" ] && grep -q '` + credMarker + `' "$HOME/$f"; then echo "WIRED=$f"; fi; done
 bash -lc 'mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1" 2>/dev/null; }
-for n in ` + strings.Join(files, " ") + `; do v=$(printenv "$n"); if [ -n "$v" ]; then echo "VAR_$n=set"; if [ -f "$v" ]; then echo "FILE_$n=yes"; echo "MODE_$n=$(mode "$v")"; else echo "FILE_$n=no"; fi; else echo "VAR_$n=unset"; fi; done
-for n in ` + strings.Join(ids, " ") + `; do v=$(printenv "$n"); if [ -n "$v" ]; then echo "VAR_$n=set"; else echo "VAR_$n=unset"; fi; done'
+for n in ` + strings.Join(files, " ") + `; do v=$(printenv "$n"); k=$(echo "$n" | sed s/TOKEN/TKN/); if [ -n "$v" ]; then echo "VAR_$k=set"; if [ -f "$v" ]; then echo "FILE_$k=yes"; echo "MODE_$k=$(mode "$v")"; else echo "FILE_$k=no"; fi; else echo "VAR_$k=unset"; fi; done
+for n in ` + strings.Join(ids, " ") + `; do v=$(printenv "$n"); k=$(echo "$n" | sed s/TOKEN/TKN/); if [ -n "$v" ]; then echo "VAR_$k=set"; else echo "VAR_$k=unset"; fi; done'
 `)
 	b.WriteString(posixLiveBlock(stores))
 	return b.String()
 }
 
 func posixLiveBlock(stores []string) string {
-	return `if ! bash -lc 'command -v appctl' >/dev/null 2>&1; then echo "APPCTL=missing"; else
-for s in ` + strings.Join(stores, " ") + `; do
+	var diag, admobOn []string
+	for _, s := range stores {
+		if s == "admob" {
+			admobOn = append(admobOn, s)
+		} else {
+			diag = append(diag, s)
+		}
+	}
+	out := `if ! bash -lc 'command -v appctl' >/dev/null 2>&1; then echo "APPCTL=missing"; else
+for s in ` + strings.Join(diag, " ") + `; do
   echo "STORE=$s"
   bash -lc "appctl diagnose --store $s -o json" 2>/dev/null | grep -A2 '"name": "credentials\.' | grep -E '"(name|verdict)"' || true
 done
-fi
 `
+	if len(admobOn) > 0 {
+		// AdMob has no diagnose scope: the live check is a real read-only call that needs the client file and token
+		out += `echo "STORE=admob"
+echo '"name": "credentials.admob"'
+if bash -lc "appctl admob apps -o json" >/dev/null 2>&1; then echo '"verdict": "pass"'; else echo '"verdict": "fail"'; fi
+`
+	}
+	return out + "fi\n"
 }
 
 // ---- Windows scripts ----------------------------------------------------------
@@ -347,6 +377,7 @@ func winFinalizeScript(items []credItem, want map[string]string) string {
 	b.WriteString("echo @echo off>\"%D%\\env.cmd\"\r\n")
 	b.WriteString("echo if exist \"%%~dp0env-apple.cmd\" call \"%%~dp0env-apple.cmd\">>\"%D%\\env.cmd\"\r\n")
 	b.WriteString("echo if exist \"%%~dp0env-google.cmd\" call \"%%~dp0env-google.cmd\">>\"%D%\\env.cmd\"\r\n")
+	b.WriteString("echo if exist \"%%~dp0env-admob.cmd\" call \"%%~dp0env-admob.cmd\">>\"%D%\\env.cmd\"\r\n")
 	b.WriteString("echo STEP=env-written\r\n")
 	return b.String()
 }
@@ -363,7 +394,7 @@ func winRemoveScript(items []credItem, stores []string) string {
 	for _, s := range stores {
 		fmt.Fprintf(&b, "del /f /q \"%%D%%\\env-%s.cmd\" >nul 2>&1\r\n", s)
 	}
-	b.WriteString("if not exist \"%D%\\env-apple.cmd\" if not exist \"%D%\\env-google.cmd\" del /f /q \"%D%\\env.cmd\" >nul 2>&1\r\n")
+	b.WriteString("if not exist \"%D%\\env-apple.cmd\" if not exist \"%D%\\env-google.cmd\" if not exist \"%D%\\env-admob.cmd\" del /f /q \"%D%\\env.cmd\" >nul 2>&1\r\n")
 	b.WriteString("rmdir \"%D%\\keys\" >nul 2>&1\r\nrmdir \"%D%\" >nul 2>&1\r\necho REMOVE_OK\r\n")
 	return b.String()
 }
@@ -374,9 +405,9 @@ func winStatusScript(items []credItem, stores []string) string {
 	b.WriteString("if exist \"%D%\\env.cmd\" (echo ENVFILE=yes) else (echo ENVFILE=no)\r\n")
 	b.WriteString("icacls \"%D%\" 2>nul | findstr /i /c:\"Everyone\" /c:\"BUILTIN\\Users\" /c:\"Authenticated Users\" >nul\r\nif errorlevel 1 (echo KEYSDIR_MODE=restricted) else (echo KEYSDIR_MODE=open)\r\n")
 	for _, it := range items {
-		fmt.Fprintf(&b, "reg query HKCU\\Environment /v %s >nul 2>&1\r\nif errorlevel 1 (echo VAR_%s=unset) else (echo VAR_%s=set)\r\n", it.Name, it.Name, it.Name)
+		fmt.Fprintf(&b, "reg query HKCU\\Environment /v %s >nul 2>&1\r\nif errorlevel 1 (echo VAR_%s=unset) else (echo VAR_%s=set)\r\n", it.Name, kvKey(it.Name), kvKey(it.Name))
 		if it.File {
-			fmt.Fprintf(&b, "if exist \"%%D%%\\keys\\%s\" (echo FILE_%s=yes) else (echo FILE_%s=no)\r\n", it.Remote, it.Name, it.Name)
+			fmt.Fprintf(&b, "if exist \"%%D%%\\keys\\%s\" (echo FILE_%s=yes) else (echo FILE_%s=no)\r\n", it.Remote, kvKey(it.Name), kvKey(it.Name))
 		}
 	}
 	b.WriteString(winLiveBlock(stores))
@@ -387,6 +418,10 @@ func winLiveBlock(stores []string) string {
 	var b strings.Builder
 	b.WriteString("where appctl >nul 2>&1\r\nif errorlevel 1 (echo APPCTL=missing & exit /b 0)\r\n")
 	for _, s := range stores {
+		if s == "admob" {
+			b.WriteString("echo STORE=admob\r\necho \"name\": \"credentials.admob\"\r\nappctl admob apps -o json >nul 2>&1\r\nif errorlevel 1 (echo \"verdict\": \"fail\") else (echo \"verdict\": \"pass\")\r\n")
+			continue
+		}
 		fmt.Fprintf(&b, "echo STORE=%s\r\nappctl diagnose --store %s -o json > \"%%TEMP%%\\appctl-creds-%s.json\" 2>nul\r\n", s, s, s)
 		fmt.Fprintf(&b, "powershell -NoProfile -Command \"$j = Get-Content -Raw $env:TEMP\\appctl-creds-%s.json | ConvertFrom-Json; $j.result.checks | Where-Object { $_.name -like 'credentials.*' } | ForEach-Object { '\\\"name\\\": \\\"' + $_.name + '\\\"'; '\\\"verdict\\\": \\\"' + $_.verdict + '\\\"' }\"\r\n", s)
 		fmt.Fprintf(&b, "del /f /q \"%%TEMP%%\\appctl-creds-%s.json\" >nul 2>&1\r\n", s)
@@ -457,6 +492,10 @@ func digestOf(s string) string {
 	return ""
 }
 
+// kvKey is the name used in the status output lines. Captured process output passes through redact.Text, which blanks
+// the value of any assignment whose name contains "token", so TOKEN is spelled TKN on the wire.
+func kvKey(name string) string { return strings.ReplaceAll(name, "TOKEN", "TKN") }
+
 func modeSafe(m string) bool {
 	m = strings.TrimSpace(m)
 	return m == "restricted" || (len(m) >= 3 && strings.HasSuffix(m, "00"))
@@ -466,10 +505,11 @@ func modeSafe(m string) bool {
 func hostVars(items []credItem, kv map[string]string) []credsVar {
 	var out []credsVar
 	for _, it := range items {
-		v := credsVar{Name: it.Name, Store: it.Store, File: it.File, Set: kv["VAR_"+it.Name] == "set"}
+		k := kvKey(it.Name)
+		v := credsVar{Name: it.Name, Store: it.Store, File: it.File, Set: kv["VAR_"+k] == "set"}
 		if it.File {
-			v.FileExists = kv["FILE_"+it.Name] == "yes"
-			v.Mode = kv["MODE_"+it.Name]
+			v.FileExists = kv["FILE_"+k] == "yes"
+			v.Mode = kv["MODE_"+k]
 			v.SafeMode = v.FileExists && (v.Mode == "" && kv["KEYSDIR_MODE"] == "restricted" || modeSafe(v.Mode))
 		}
 		out = append(out, v)
@@ -790,6 +830,9 @@ func runCreds(kind string, hosts []string, only string, yes, dryRun bool) error 
 }
 
 func parseOneStoreOrAll(only string) (string, error) {
+	if strings.EqualFold(strings.TrimSpace(only), "admob") {
+		return "admob", nil
+	}
 	c, err := parseStore(only)
 	if err != nil {
 		return "", err

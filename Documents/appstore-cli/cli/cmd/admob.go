@@ -260,10 +260,19 @@ type admobReportResult struct {
 	Report  *admob.Report      `json:"report"`
 	Totals  map[string]float64 `json:"totals"`
 	Rows    []admobReportRow   `json:"rows"`
+	// Every AdMob app is in rows, registered or not; these split the earnings so a consumer can see how much comes from
+	// apps that have no registry alias (never dropped).
+	RegisteredEarnings   float64 `json:"registered_earnings"`
+	UnregisteredEarnings float64 `json:"unregistered_earnings"`
+	UnregisteredApps     int     `json:"unregistered_apps"`
 }
 
 type admobReportRow struct {
-	Alias string `json:"alias,omitempty"`
+	Alias      string `json:"alias,omitempty"`
+	Registered bool   `json:"registered"`
+	AppName    string `json:"app_name,omitempty"`
+	Platform   string `json:"platform,omitempty"`
+	StoreID    string `json:"store_id,omitempty"`
 	admob.ReportRow
 }
 
@@ -317,7 +326,9 @@ the account currency (report.currency_code). Needs appctl admob login first; unt
 				return die(admobErr(err))
 			}
 			byID, aliases := map[string]string{}, admobAliasByStoreID()
+			info := map[string]admob.App{}
 			for _, a := range apps {
+				info[a.AppID] = a
 				if al := aliases[a.StoreID]; al != "" {
 					byID[a.AppID] = al
 				}
@@ -336,7 +347,15 @@ the account currency (report.currency_code). Needs appctl admob login first; unt
 				if app != "" && al != app {
 					continue
 				}
-				res.Rows = append(res.Rows, admobReportRow{Alias: al, ReportRow: r})
+				ai := info[r.Dimensions["APP"]]
+				name := firstNonEmptyStr(ai.Name, r.Dimensions["APP_label"])
+				res.Rows = append(res.Rows, admobReportRow{Alias: al, Registered: al != "", AppName: name, Platform: ai.Platform, StoreID: ai.StoreID, ReportRow: r})
+				if al != "" {
+					res.RegisteredEarnings += r.Metrics["ESTIMATED_EARNINGS"]
+				} else {
+					res.UnregisteredEarnings += r.Metrics["ESTIMATED_EARNINGS"]
+					res.UnregisteredApps++
+				}
 				for k, v := range r.Metrics {
 					if k == "ESTIMATED_EARNINGS" || k == "IMPRESSIONS" || k == "CLICKS" || k == "AD_REQUESTS" || k == "MATCHED_REQUESTS" {
 						res.Totals[k] += v
@@ -354,7 +373,7 @@ the account currency (report.currency_code). Needs appctl admob login first; unt
 			return render(res, func() {
 				fmt.Printf("%s report %s to %s (%s)\n", kind, rep.StartDate, rep.EndDate, rep.Currency)
 				for _, r := range res.Rows {
-					fmt.Printf("%-18s %10.2f earnings %8.0f impressions\n", orDefault(r.Alias, r.Dimensions["APP"]), r.Metrics["ESTIMATED_EARNINGS"], r.Metrics["IMPRESSIONS"])
+					fmt.Printf("%-24s %10.2f earnings %8.0f impressions\n", orDefault(r.Alias, orDefault(r.AppName, r.Dimensions["APP"])+" (unregistered)"), r.Metrics["ESTIMATED_EARNINGS"], r.Metrics["IMPRESSIONS"])
 				}
 			})
 		},

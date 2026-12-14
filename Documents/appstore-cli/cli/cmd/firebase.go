@@ -75,6 +75,9 @@ func newFirebaseMetricsCmd() *cobra.Command {
 				return die(firebaseErr(apperr.CodeFirebaseAPI, tgt.Project, err))
 			}
 			metrics.AppID = appCfg.PlayPackage
+			if len(metrics.NotComputed) > 0 {
+				warn("METRICS_NOT_COMPUTED", "these fields are null, not zero, because GA4 does not compute them here: "+strings.Join(metrics.NotComputed, ", ")+" (retention needs a GA4 cohort exploration, not runReport)")
+			}
 
 			return render(metrics, func() { printMetricsTable(metrics) })
 		},
@@ -90,7 +93,11 @@ func printMetricsTable(m store.AppMetrics) {
 	fmt.Printf("App:            %s (%d day window)\n", m.AppID, m.PeriodDays)
 	fmt.Printf("DAU:            %d\n", m.DAU)
 	fmt.Printf("MAU:            %d\n", m.MAU)
-	fmt.Printf("Crash-free:     %.2f%%\n", m.CrashFreeRate*100)
+	if m.CrashFreeRate != nil {
+		fmt.Printf("Crash-free:     %.2f%%\n", *m.CrashFreeRate*100)
+	} else {
+		fmt.Println("Crash-free:     n/a (not computed)")
+	}
 	fmt.Printf("Avg session:    %.1fs\n", m.AvgSessionDuration)
 	fmt.Printf("Revenue:        $%.2f\n", m.RevenueUSD)
 	fmt.Printf("ARPU:           $%.4f\n", m.ARPUUSD)

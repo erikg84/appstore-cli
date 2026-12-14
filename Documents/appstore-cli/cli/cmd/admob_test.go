@@ -54,6 +54,16 @@ func TestAdMobAppsAndReports(t *testing.T) {
 	if code != 0 || len(rows) != 1 || r["totals"].(map[string]any)["ESTIMATED_EARNINGS"] != 12.5 || r["totals"].(map[string]any)["IMPRESSIONS"] != 900.0 {
 		t.Fatalf("report: %d %v", code, mustJSON(env))
 	}
+	// apps without a registry alias are never dropped from the report: their earnings are rows and are summed apart
+	env, code = runJSON(t, "admob", "report", "--period", "30d")
+	r = resultOf(t, env)
+	if code != 0 || len(r["rows"].([]any)) != 2 || r["unregistered_earnings"] != 1.0 || r["registered_earnings"] != 12.5 || r["unregistered_apps"] != 1.0 || r["totals"].(map[string]any)["ESTIMATED_EARNINGS"] != 13.5 {
+		t.Fatalf("unregistered apps must be included: %d %v", code, mustJSON(env))
+	}
+	un := r["rows"].([]any)[1].(map[string]any)
+	if un["registered"] != false || un["app_name"] != "Unlinked" || un["alias"] != nil {
+		t.Fatalf("unregistered row: %v", un)
+	}
 	env, code = runJSON(t, "admob", "mediation", "--period", "7d")
 	if code != 0 || len(resultOf(t, env)["rows"].([]any)) != 2 {
 		t.Fatalf("mediation: %d %v", code, mustJSON(env))

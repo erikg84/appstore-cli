@@ -168,7 +168,13 @@ func (cf *credFleet) liveTail(h *credHost, stores []string) string {
 
 func storesIn(s string) []string {
 	var out []string
-	for _, st := range []string{"apple", "google"} {
+	for _, st := range []string{"apple", "google", "admob"} {
+		if st == "admob" {
+			if strings.Contains(s, "STORE=admob") {
+				out = append(out, st)
+			}
+			continue
+		}
 		if strings.Contains(s, "for s in") && strings.Contains(strings.SplitN(s, "for s in", 2)[1][:30], st) {
 			out = append(out, st)
 		}
@@ -211,7 +217,10 @@ func (cf *credFleet) posix(h *credHost, sc string) (procResult, error) {
 		} else {
 			b.WriteString("ENVFILE=no\n")
 		}
-		for _, n := range []string{"ASC_KEY_FILE", "ASC_ANALYTICS_KEY_FILE", "PLAY_KEY_FILE"} {
+		for _, n := range []string{"ASC_KEY_FILE", "ASC_ANALYTICS_KEY_FILE", "PLAY_KEY_FILE", "ADMOB_CLIENT_FILE", "ADMOB_TOKEN_FILE"} {
+			if strings.HasPrefix(n, "ADMOB") && !strings.Contains(sc, n) {
+				continue
+			}
 			b.WriteString(h.varLine(n, true))
 		}
 		for _, n := range []string{"ASC_KEY_ID", "ASC_ISSUER_ID", "ASC_ANALYTICS_KEY_ID", "ASC_ANALYTICS_ISSUER_ID"} {
@@ -226,12 +235,13 @@ func (cf *credFleet) posix(h *credHost, sc string) (procResult, error) {
 }
 
 func (h *credHost) varLine(n string, file bool) string {
+	k := kvKey(n)
 	if !h.env[n] {
-		return "VAR_" + n + "=unset\n"
+		return "VAR_" + k + "=unset\n"
 	}
-	s := "VAR_" + n + "=set\n"
+	s := "VAR_" + k + "=set\n"
 	if file {
-		s += "FILE_" + n + "=yes\nMODE_" + n + "=600\n"
+		s += "FILE_" + k + "=yes\nMODE_" + k + "=600\n"
 	}
 	return s
 }
@@ -274,23 +284,34 @@ func (cf *credFleet) win(h *credHost, cmd string) (procResult, error) {
 		case strings.Contains(body, "reg query"):
 			var b strings.Builder
 			b.WriteString("ENVFILE=yes\nKEYSDIR_MODE=restricted\n")
-			for _, n := range []string{"ASC_KEY_FILE", "ASC_KEY_ID", "ASC_ISSUER_ID", "ASC_ANALYTICS_KEY_FILE", "ASC_ANALYTICS_KEY_ID", "ASC_ANALYTICS_ISSUER_ID", "PLAY_KEY_FILE"} {
+			for _, n := range []string{"ASC_KEY_FILE", "ASC_KEY_ID", "ASC_ISSUER_ID", "ASC_ANALYTICS_KEY_FILE", "ASC_ANALYTICS_KEY_ID", "ASC_ANALYTICS_ISSUER_ID", "PLAY_KEY_FILE", "ADMOB_CLIENT_FILE", "ADMOB_TOKEN_FILE"} {
+				if strings.HasPrefix(n, "ADMOB") && !strings.Contains(body, n) {
+					continue
+				}
 				if h.env[n] {
-					b.WriteString("VAR_" + n + "=set\n")
-					if strings.HasSuffix(n, "KEY_FILE") {
-						b.WriteString("FILE_" + n + "=yes\n")
+					b.WriteString("VAR_" + kvKey(n) + "=set\n")
+					if strings.HasSuffix(n, "_FILE") {
+						b.WriteString("FILE_" + kvKey(n) + "=yes\n")
 					}
 				} else {
-					b.WriteString("VAR_" + n + "=unset\n")
+					b.WriteString("VAR_" + kvKey(n) + "=unset\n")
 				}
 			}
-			b.WriteString(cf.liveTail(h, []string{"apple", "google"}))
+			b.WriteString(cf.liveTail(h, winStores(body)))
 			return procResult{Tail: b.String()}, nil
 		default: // live check
-			return procResult{Tail: cf.liveTail(h, []string{"apple", "google"})}, nil
+			return procResult{Tail: cf.liveTail(h, winStores(body))}, nil
 		}
 	}
 	return procResult{Tail: "'" + cmd + "' is not recognized"}, errors.New("exit status 1")
+}
+
+func winStores(body string) []string {
+	out := []string{"apple", "google"}
+	if strings.Contains(body, "STORE=admob") {
+		out = []string{"admob"}
+	}
+	return out
 }
 
 func allText(v any) string { return mustJSON(v) }
@@ -698,5 +719,83 @@ func TestCapturedOutputTokensSurviveRedaction(t *testing.T) {
 	out, err := c.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "SHA_BAD play-service-account.json") || strings.Contains(string(out), sumOf(secretKeyText)) {
 		t.Fatalf("%v %s", err, out)
+	}
+}
+
+const (
+	admobClientBody = "{\"installed\":{\"client_id\":\"ADMOB" + "CLIENT\"}}"
+	admobTokenBody  = "{\"refresh_token\":\"ADMOB" + "REFRESH\"}"
+)
+
+func useAdMobSource(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	cl, tk := filepath.Join(dir, "admob-client.json"), filepath.Join(dir, "tok.json")
+	_ = os.WriteFile(cl, []byte(admobClientBody), 0o600)
+	_ = os.WriteFile(tk, []byte(admobTokenBody), 0o600)
+	t.Setenv("ADMOB_CLIENT_FILE", cl)
+	t.Setenv("ADMOB_TOKEN_FILE", tk)
+}
+
+// AdMob client file and refresh token travel like the other keys: sha256 verified, mode 600 / user ACL, env set, never
+// printed, and the live check is a real appctl admob call.
+func TestSelfCredsAdMob(t *testing.T) {
+	newFixture(t)
+	useCredsSource(t)
+	useAdMobSource(t)
+	cf := useCredFleet(t, map[string]*credHost{"lin": {kind: "linux"}, "win": {kind: "windows"}, "badlive": {kind: "linux", liveFail: "admob"}})
+	env, code := runJSON(t, "self", "creds", "push", "--hosts", "lin,win", "--yes")
+	if code != 0 {
+		t.Fatalf("push: %d %v %v", code, mustJSON(env["result"]), env["error"])
+	}
+	lin := cf.hosts["lin"]
+	if lin.files[".config/appctl/keys/admob-client.json"] != admobClientBody || lin.files[".config/appctl/keys/admob-token.json"] != admobTokenBody {
+		t.Fatalf("linux copy: %v", lin.files)
+	}
+	if !lin.env["ADMOB_CLIENT_FILE"] || !lin.env["ADMOB_TOKEN_FILE"] {
+		t.Fatalf("ADMOB_* must be exported on the host: %v", lin.env)
+	}
+	fin := cf.hosts["win"].scripts["appctl-creds-finalize.cmd"]
+	for _, want := range []string{"setx ADMOB_CLIENT_FILE", "setx ADMOB_TOKEN_FILE", `keys\admob-token.json`, "env-admob.cmd"} {
+		if !strings.Contains(fin, want) {
+			t.Fatalf("windows finalize lacks %q: %s", want, fin)
+		}
+	}
+	// neither the client nor the token text appears anywhere in output, scripts or argv
+	for _, s := range []string{"ADMOB" + "CLIENT", "ADMOB" + "REFRESH"} {
+		if strings.Contains(mustJSON(env), s) || strings.Contains(fin, s) {
+			t.Fatalf("AdMob value leaked: %s", s)
+		}
+		for _, c := range cf.log {
+			if strings.HasPrefix(c, "ssh") || strings.HasPrefix(c, "scp") {
+				if strings.Contains(c, s) {
+					t.Fatalf("argv leaked: %s", c)
+				}
+			}
+		}
+	}
+	// status carries AdMob: the variables and a live check
+	env, code = runJSON(t, "self", "creds", "status", "--hosts", "lin,win")
+	hs := credHostsByAlias(resultOf(t, env))
+	for _, h := range []string{"lin", "win"} {
+		m := mustJSON(hs[h]["vars"])
+		if code != 0 || hs[h]["status"] != "ok" || !strings.Contains(m, "ADMOB_CLIENT_FILE") || !strings.Contains(m, "ADMOB_TOKEN_FILE") {
+			t.Fatalf("%s status: %d %v", h, code, mustJSON(hs[h]))
+		}
+	}
+	// a failing AdMob live check is reported as a failure of that store
+	env, code = runJSON(t, "self", "creds", "push", "--hosts", "badlive", "--yes")
+	if code == 0 || !strings.Contains(mustJSON(env), "admob") {
+		t.Fatalf("admob live failure: %d %v", code, env["error"])
+	}
+	// --only admob distributes just those two files
+	cf2 := useCredFleet(t, map[string]*credHost{"lin": {kind: "linux"}})
+	_, code = runJSON(t, "self", "creds", "push", "--hosts", "lin", "--only", "admob", "--yes")
+	if code != 0 || len(cf2.hosts["lin"].files) != 2 {
+		t.Fatalf("--only admob: %d %v", code, cf2.hosts["lin"].files)
+	}
+	// the live-check scripts call a real read-only command
+	if !strings.Contains(posixLiveBlock([]string{"admob"}), "appctl admob apps") || !strings.Contains(winLiveBlock([]string{"admob"}), "appctl admob apps") {
+		t.Fatal("the AdMob live check must run appctl admob apps")
 	}
 }

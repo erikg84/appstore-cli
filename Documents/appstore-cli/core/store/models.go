@@ -133,17 +133,20 @@ type AppUser struct {
 
 // AppMetrics holds aggregate health metrics from Firebase Analytics (GA4).
 type AppMetrics struct {
-	AppID              string  `json:"app_id"`
-	PeriodDays         int     `json:"period_days"`
-	DAU                int     `json:"dau"`
-	MAU                int     `json:"mau"`
-	RetentionD1        float64 `json:"retention_d1"`
-	RetentionD7        float64 `json:"retention_d7"`
-	RetentionD30       float64 `json:"retention_d30"`
-	AvgSessionDuration float64 `json:"avg_session_duration_s"`
-	CrashFreeRate      float64 `json:"crash_free_rate"`
-	RevenueUSD         float64 `json:"revenue_usd"`
-	ARPUUSD            float64 `json:"arpu_usd"`
+	AppID      string `json:"app_id"`
+	PeriodDays int    `json:"period_days"`
+	DAU        int    `json:"dau"`
+	MAU        int    `json:"mau"`
+	// Retention and crash-free are null when the source did not compute them (0 would read as "everyone left").
+	RetentionD1        *float64 `json:"retention_d1"`
+	RetentionD7        *float64 `json:"retention_d7"`
+	RetentionD30       *float64 `json:"retention_d30"`
+	AvgSessionDuration float64  `json:"avg_session_duration_s"`
+	CrashFreeRate      *float64 `json:"crash_free_rate"`
+	RevenueUSD         float64  `json:"revenue_usd"`
+	ARPUUSD            float64  `json:"arpu_usd"`
+	// NotComputed names the fields that are null because the GA4 report does not provide them.
+	NotComputed []string `json:"not_computed,omitempty"`
 }
 
 // CrashReport summarizes crash data from Firebase Crashlytics.

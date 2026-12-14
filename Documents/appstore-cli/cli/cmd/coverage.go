@@ -106,6 +106,8 @@ var coverageMatrix = []covRow{
 	c("IOS", "Backfill Apple analytics history: older instances and all segments by date or count", "appctl reports apple analytics --since", "TestAnalyticsHistoryBackfill"),
 	c("BOTH", "All-apps commands skip retired registry apps (dead store ids) with a note; an explicit alias still works", "appctl apps", "TestRetiredAppsAreSkippedInAllCommands"),
 	c("BOTH", "Find GA4 properties and be told plainly when the service account sees none", "appctl firebase map --discover", "TestFirebaseDiscoverNoPropertiesWarns"),
+	c("BOTH", "Carry the AdMob client file and refresh token to another host, verified, with a live AdMob check", "appctl self creds push --only admob", "TestSelfCredsAdMob"),
+	c("BOTH", "Retention and crash-free that GA4 does not compute are null with a warning, never 0", "appctl firebase metrics", "TestFirebaseMetricsRetentionIsNullNotZero"),
 	c("BOTH", "Which hosts run which build, and which are behind main", "appctl self status --hosts", "TestSelfStatus"),
 	c("BOTH", "Long builds exceed tool timeouts: tracked background jobs, never pkill", "appctl jobs cancel", "TestJobs"),
 	c("BOTH", "Run a build/sign/release detached and collect it later", "appctl release run --detach", "TestJobs"),

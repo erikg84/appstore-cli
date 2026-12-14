@@ -89,7 +89,8 @@ func (c *Client) GetMetrics(ga4PropertyID string, days int) (store.AppMetrics, e
 }
 
 func parseMetrics(data map[string]any, days int) store.AppMetrics {
-	m := store.AppMetrics{PeriodDays: days}
+	// GA4 runReport does not return cohort retention: it is not computed here, so it is null, never 0.
+	m := store.AppMetrics{PeriodDays: days, NotComputed: []string{"retention_d1", "retention_d7", "retention_d30"}}
 	rows, _ := data["rows"].([]any)
 	headers, _ := data["metricHeaders"].([]any)
 	if len(rows) == 0 {
@@ -117,7 +118,12 @@ func parseMetrics(data map[string]any, days int) store.AppMetrics {
 	}
 	m.DAU = int(get("activeUsers"))
 	m.MAU = int(get("active28DayUsers"))
-	m.CrashFreeRate = get("crashFreeUsersRate")
+	if _, ok := idx["crashFreeUsersRate"]; ok {
+		v := get("crashFreeUsersRate")
+		m.CrashFreeRate = &v
+	} else {
+		m.NotComputed = append(m.NotComputed, "crash_free_rate")
+	}
 	m.AvgSessionDuration = get("averageSessionDuration")
 	m.RevenueUSD = get("totalRevenue")
 	if m.MAU > 0 {

@@ -50,6 +50,14 @@ func (realWinProbe) Diagnose(ctx context.Context, store string) (string, error) 
 	if err != nil {
 		return "", err
 	}
+	if store == "admob" {
+		// AdMob has no diagnose scope: a real read-only call is the live check
+		v := "pass"
+		if exec.CommandContext(ctx, exe, "admob", "apps", "-o", "json").Run() != nil {
+			v = "fail"
+		}
+		return `{"result":{"checks":[{"name":"credentials.admob","verdict":"` + v + `"}]}}`, nil
+	}
 	var buf bytes.Buffer
 	c := exec.CommandContext(ctx, exe, "diagnose", "--store", store, "-o", "json")
 	c.Stdout = &buf
@@ -78,15 +86,15 @@ func localWinStatusTail(ctx context.Context, items []credItem, stores []string, 
 	}
 	for _, it := range items {
 		if p.UserEnvSet(it.Name) {
-			fmt.Fprintf(&b, "VAR_%s=set\n", it.Name)
+			fmt.Fprintf(&b, "VAR_%s=set\n", kvKey(it.Name))
 		} else {
-			fmt.Fprintf(&b, "VAR_%s=unset\n", it.Name)
+			fmt.Fprintf(&b, "VAR_%s=unset\n", kvKey(it.Name))
 		}
 		if it.File {
 			if p.Exists(filepath.Join(keys, it.Remote)) {
-				fmt.Fprintf(&b, "FILE_%s=yes\n", it.Name)
+				fmt.Fprintf(&b, "FILE_%s=yes\n", kvKey(it.Name))
 			} else {
-				fmt.Fprintf(&b, "FILE_%s=no\n", it.Name)
+				fmt.Fprintf(&b, "FILE_%s=no\n", kvKey(it.Name))
 			}
 		}
 	}

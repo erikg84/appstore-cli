@@ -235,12 +235,13 @@ Verify the whole fleet in one call: appctl self status --hosts all (build id, pa
 `)},
 	"credentials": {"credentials", "Publishing credentials on fleet hosts: what is copied, where, and the trade-off", static(`
 WHAT MOVES  Only publishing credentials, from the host you run the command on: the App Store Connect API key (.p8) with ASC_KEY_ID and
-ASC_ISSUER_ID, optionally the analytics key (ASC_ANALYTICS_KEY_FILE/_KEY_ID/_ISSUER_ID), and the Play service-account JSON (PLAY_KEY_FILE).
+ASC_ISSUER_ID, optionally the analytics key (ASC_ANALYTICS_KEY_FILE/_KEY_ID/_ISSUER_ID), the Play service-account JSON (PLAY_KEY_FILE), and, when this host is authorized for AdMob, the OAuth client file and the
+refresh-token file (ADMOB_CLIENT_FILE, ADMOB_TOKEN_FILE; --only admob, the live check is appctl admob apps).
 Signing keystores and their passwords are never copied (appctl keystore fetch handles keystores, one at a time).
 
 COMMANDS
   appctl self creds status --hosts all            read-only: names, modes and booleans, never values; live auth check on each host
-  appctl self creds push --hosts mac-studio       plan; add --yes to copy, wire and verify (idempotent; --only apple|google)
+  appctl self creds push --hosts mac-studio       plan; add --yes to copy, wire and verify (idempotent; --only apple|google|admob)
   appctl self creds remove --hosts mac-studio     plan; add --yes to delete what push created and unwire the shell startup files
 
 SECURITY TRADE-OFF  A private key that can publish apps now lives on every host you push to, readable by that host's user and by anyone who
@@ -256,6 +257,7 @@ FILES CREATED (exactly these; "appctl self creds push" prints them in result.hos
     ~/.config/appctl/keys/asc-key.p8         mode 600            (apple)
     ~/.config/appctl/keys/asc-analytics-key.p8   mode 600        (apple, only when an analytics key exists on the source host)
     ~/.config/appctl/keys/play-service-account.json   mode 600   (google)
+    ~/.config/appctl/keys/admob-client.json, admob-token.json   mode 600   (admob, only when this host has them)
     ~/.config/appctl/env                     mode 600: "export NAME=value" lines inside "# appctl-creds:<store>:begin/end" sections
     ~/.zshenv, ~/.profile, ~/.bash_profile   one added line each: [ -f ~/.config/appctl/env ] && . ~/.config/appctl/env  # appctl-creds
     ~/.zshenv.bak-pre-appctl-creds (and .profile, .bash_profile)   one backup per file that existed before the first push
