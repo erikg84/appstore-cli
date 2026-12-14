@@ -220,7 +220,7 @@ func releaseEntries() []*Entry {
 			Fix:         []string{"appctl project set <app> --firebase-project <project-id> --ga4-property <numeric-id> --yes   (ids only, never API keys).", "Find the project id in the app's google-services.json / GoogleService-Info.plist (project_id) and the GA4 property with appctl firebase map --discover."},
 			Hint:        "Map the app: appctl project set <app> --firebase-project <id> --ga4-property <id> --yes.",
 			NextActions: []NextAction{na("appctl firebase map", "what resolves for each app and from where"), na("appctl firebase map --discover", "list the GA4 properties the service account can see")},
-			Example:     `firebase project is not mapped for app "snake" (set it with: appctl project set snake --firebase-project <id> --yes)`,
+			Example:     `firebase project is not mapped for app "polity-now" (set it with: appctl project set polity-now --firebase-project <id> --yes)`,
 			Match:       []string{`firebase project is not mapped`, `ga4 property is not mapped`},
 			Related:     []string{CodeFirebaseAuth, CodeFirebaseAPI},
 		},

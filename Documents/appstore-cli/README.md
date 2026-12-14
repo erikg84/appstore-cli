@@ -93,8 +93,6 @@ Apps are registered in `core/config/config.go`:
 | `iss-spotter` | 6757094244 | org.dallaslabs.issspotter |
 | `quake` | 6758176095 | org.dallaslabs.quakealert |
 | `cabinet-doors` | 6755406345 | org.dallaslabs.cabinetdoors.cabinetdoors |
-| `snake` | 6472907910 | — |
-| `kmp-demo` | 6759348156 | — |
 
 ---
 

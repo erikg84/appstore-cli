@@ -38,6 +38,15 @@ type fixApp struct {
 
 func pieces(a, b string) string { return a + "-" + b }
 
+// retiredAlias is a test-only retired registry app: dead store ids, skipped by all-apps commands, reachable by alias.
+const retiredAlias = "retired-fixture"
+
+func useRetiredApp(t *testing.T) {
+	t.Helper()
+	config.Apps[retiredAlias] = config.App{Name: "Retired Fixture", ASCAppID: "999000111", PlayPackage: "com.fix.retired", Retired: true, RetiredNote: "test fixture: dead store ids"}
+	t.Cleanup(func() { delete(config.Apps, retiredAlias) })
+}
+
 func newFixture(t *testing.T) *fixApp {
 	t.Helper()
 	home := t.TempDir()

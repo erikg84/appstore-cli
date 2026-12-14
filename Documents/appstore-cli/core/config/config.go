@@ -44,8 +44,6 @@ var Apps = map[string]App{
 	"iss-spotter":      {Name: "ISSSpotterApp", ASCAppID: "6757094244", PlayPackage: "org.dallaslabs.issspotter", FirebaseProjectID: "iss-spotter-f1cb2"},
 	"quake":            {Name: "Quake Companion", ASCAppID: "6758176095", PlayPackage: "org.dallaslabs.quakealert", FirebaseProjectID: "quake-companion"},
 	"cabinet-doors":    {Name: "Cabinet Doors Calculator", ASCAppID: "6755406345", PlayPackage: "org.dallaslabs.cabinetdoors", FirebaseProjectID: "cabinet-doors-calculator"},
-	"snake":            {Name: "SnakeInTheGrass", ASCAppID: "6472907910", PlayPackage: "com.bluecodingriver.snake-game-ios", Retired: true, RetiredNote: "dead store ids: Play rejects the package as invalid, App Store Connect has no such app"},
-	"kmp-demo":         {Name: "KmpPushNotificationDemo", ASCAppID: "6759348156", PlayPackage: "", Retired: true, RetiredNote: "dead store id: App Store Connect has no such app"},
 	"overheadview":     {Name: "OverheadView", ASCAppID: "6780033985", PlayPackage: "org.dallaslabs.overhead", FirebaseProjectID: "overhead-499219"},
 	"weekend-playbook": {Name: "Weekend Playbook", ASCAppID: "6782692329", PlayPackage: "org.dallaslabs.weekendplaybook", FirebaseProjectID: "weekend-playbook-500112"},
 	"rendergenie":      {Name: "RenderGenie", ASCAppID: "6782605777", PlayPackage: "org.dallaslabs.rendergenie", FirebaseProjectID: "render-genie"},

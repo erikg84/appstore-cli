@@ -49,7 +49,7 @@ func buildCatalog() []*Entry {
 			Fix:         []string{"Use an app that exists on Google Play, or add its PlayPackage to core/config/config.go."},
 			Hint:        "This command needs an Android app; pick an app with a Play package (`appctl apps`).",
 			NextActions: []NextAction{na("appctl apps", "see which apps have a Play package")},
-			Example:     `app "kmp-demo" has no Google Play package`,
+			Example:     `app "ios-only-app" has no Google Play package`,
 			Match:       []string{`has no Google Play package`},
 		},
 		{
