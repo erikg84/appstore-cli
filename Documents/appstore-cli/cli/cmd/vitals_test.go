@@ -109,18 +109,18 @@ func TestVitalsFailuresAreClear(t *testing.T) {
 	// Play 404 is VITALS_UNAVAILABLE
 	usePlayReporting(t, 404)
 	env, code = runJSON(t, "vitals", "cabinet-doors", "--metric", "crash")
-	if code != 5 || errCode(env) != "VITALS_UNAVAILABLE" {
-		t.Fatalf("404: %d %v", code, env["error"])
+	if code != 0 || resultOf(t, env)["stores"].([]any)[0].(map[string]any)["status"] != "insufficient_data" {
+		t.Fatalf("404 is insufficient data, not a failure: %d %v", code, mustJSON(env))
 	}
 	// Apple 404 and one store failing while the other works is partial (exit 7)
 	usePlayReporting(t, 200)
 	useASC(t, map[string]string{"GET /v1/apps/6755406345/perfPowerMetrics": "404", "GET /v1/builds": `{"data":[]}`})
 	env, code = runJSON(t, "vitals", "cabinet-doors")
-	if code != 7 || env["verdict"] != "warn" {
-		t.Fatalf("partial: %d %v", code, env["verdict"])
+	if code != 0 {
+		t.Fatalf("no data on one store is not a failure: %d %v", code, env["verdict"])
 	}
 	stores := resultOf(t, env)["stores"].([]any)
-	if stores[0].(map[string]any)["status"] != "ok" || stores[1].(map[string]any)["error_code"] != "VITALS_UNAVAILABLE" {
+	if stores[0].(map[string]any)["status"] != "ok" || stores[1].(map[string]any)["status"] != "insufficient_data" || stores[1].(map[string]any)["error_code"] != "VITALS_UNAVAILABLE" {
 		t.Fatalf("stores: %v", stores)
 	}
 }

@@ -23,6 +23,7 @@ deposits earnings, sales, installs, crash stats, reviews, and acquisition CSVs.`
 	}
 	parent.AddCommand(newSalesReportCmd())
 	parent.AddCommand(newPlayReportsCmd())
+	parent.AddCommand(newReportsAppleCmd())
 	return parent
 }
 

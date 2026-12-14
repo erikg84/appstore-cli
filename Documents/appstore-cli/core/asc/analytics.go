@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -25,9 +26,14 @@ func (c *Client) GetInstallDeletionStats(appID string) ([][]string, error) {
 }
 
 func (c *Client) getAnalyticsReportRows(appID, reportName string) ([][]string, error) {
-	requestID, err := c.ensureOngoingAnalyticsRequest(appID)
+	// Read path: NEVER creates a report request. Creating one is the separate, --yes-gated setup
+	// (CreateOngoingAnalyticsRequest, appctl reports apple analytics-setup).
+	requestID, err := c.findAppScopedAnalyticsRequest(appID)
 	if err != nil {
-		return nil, fmt.Errorf("ensure analytics request: %w", err)
+		return nil, fmt.Errorf("find analytics request: %w", err)
+	}
+	if requestID == "" {
+		return nil, ErrNoAnalyticsRequest
 	}
 
 	reportID, err := c.findAnalyticsReportID(requestID, reportName)
@@ -71,6 +77,25 @@ func (c *Client) getAnalyticsReportRows(appID, reportName string) ([][]string, e
 		}
 	}
 	return allRows, nil
+}
+
+// ErrNoAnalyticsRequest means the app has no ONGOING analytics report request yet; the owner approves creating it.
+var ErrNoAnalyticsRequest = errors.New("no ONGOING analytics report request exists for this app (run appctl reports apple analytics-setup <app> --yes once)")
+
+// CreateOngoingAnalyticsRequest is the one-time setup write. It is idempotent: the app's existing requests are listed
+// first and an existing ONGOING request is returned (created=false) instead of creating a duplicate.
+func (c *Client) CreateOngoingAnalyticsRequest(appID string) (id string, created bool, err error) {
+	reqs, err := c.ListAnalyticsRequests(appID)
+	if err != nil {
+		return "", false, err
+	}
+	for _, r := range reqs {
+		if r.AccessType == "ONGOING" && !r.Stopped {
+			return r.ID, false, nil
+		}
+	}
+	id, err = c.ensureOngoingAnalyticsRequest(appID)
+	return id, err == nil, err
 }
 
 func (c *Client) ensureOngoingAnalyticsRequest(appID string) (string, error) {
@@ -268,7 +293,7 @@ func (c *Client) postJSON(path string, payload any, target any) error {
 		return err
 	}
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("app store connect %s %s: %s", req.Method, path, truncate(responseBody))
+		return newAPIError(req.Method, path, resp.StatusCode, responseBody)
 	}
 	if target == nil || len(responseBody) == 0 {
 		return nil

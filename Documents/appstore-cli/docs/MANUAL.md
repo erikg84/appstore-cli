@@ -221,6 +221,10 @@ appctl stops (exit 5, error HUMAN_ACTION_REQUIRED, result.blocked and error.next
                             reports play earnings and sales fail with HUMAN_ACTION_REQUIRED naming that permission.
   POLICY STATUS             Play Policy status and Apple Resolution Center have no API: appctl policy status <app> returns
                             HUMAN_ACTION_REQUIRED with the console link.
+  APPLE ANALYTICS KEY       the Analytics Reports API needs an App Store Connect API key with the Admin role (Users and Access > Integrations);
+                            set ASC_ANALYTICS_KEY_FILE/_KEY_ID/_ISSUER_ID. Without it reports apple analytics ends HUMAN_ACTION_REQUIRED.
+  APPLE ANALYTICS REQUEST   once per app, after the owner approves: appctl reports apple analytics-setup <app> --yes (idempotent, never a duplicate);
+                            Apple produces the first reports up to 48 hours later. Reading never creates a request.
   PLAY VITALS (403)         same screen, tick "View app quality information (read-only)"; until then appctl vitals --store android fails
                             with HUMAN_ACTION_REQUIRED.
 Then continue: appctl release resume <run-id> --yes (or the command named in result.blocked.resume_command).
@@ -4225,11 +4229,189 @@ USAGE
   appctl reports
 
 SUBCOMMANDS
+  apple              Apple App Store Connect analytics reports
   play               Google Play GCS financial report commands
   sales              Fetch App Store Connect sales / proceeds report
 
 SEE ALSO
   appctl capabilities --command "reports"
+  appctl help troubleshooting-index
+```
+
+### appctl reports apple
+
+```text
+appctl reports apple - Apple App Store Connect analytics reports
+
+Apple Analytics Reports API: read the reports Apple produces for an app, and the one-time setup that makes Apple start producing them.
+
+USAGE
+  appctl reports apple
+
+SUBCOMMANDS
+  analytics          List or download Apple analytics reports (read-only; never creates a request)
+  analytics-setup    One-time setup: create the ONGOING analytics report request (idempotent, --yes)
+
+SEE ALSO
+  appctl capabilities --command "reports apple"
+  appctl help troubleshooting-index
+```
+
+### appctl reports apple analytics
+
+```text
+appctl reports apple analytics - List or download Apple analytics reports (read-only; never creates a request)
+
+Reads the Analytics Reports API for an iOS app. Read-only: it NEVER creates a report request.
+
+Without --report it lists the app's report requests and every report of the ONGOING request (name and category), so you can see what
+Apple produces. With --report <name> (case-insensitive, a part of the name is enough, it must match exactly one report) it lists the
+report's instances (DAILY, WEEKLY, MONTHLY) and downloads the newest instance of --granularity (default DAILY): header and rows (--limit
+rows, default 50; row_count is the full count).
+
+Needs a key with the Admin role (ASC_ANALYTICS_KEY_FILE, else the main ASC key). A 401/403 ends HUMAN_ACTION_REQUIRED naming that role.
+An app without an ONGOING request ends HUMAN_ACTION_REQUIRED pointing at appctl reports apple analytics-setup (an owner-approved one-time write).
+
+WHEN TO USE
+  Apple analytics datasets (downloads, sessions, crashes) that the Sales reports do not cover.
+
+USAGE
+  appctl reports apple analytics <app> [flags]
+
+FLAGS
+  --granularity                  string    DAILY (default), WEEKLY or MONTHLY
+  --limit                        int       Rows to return (0 = all); row_count is always the full count (default 50)
+  --report                       string    Report name (e.g. "App Downloads Standard"); without it the reports are listed
+
+EXIT CODES
+  0  ok           The command succeeded (verdict pass, or warn with only informational warnings).
+  1  failure      Generic or unclassified failure; read error.code and error.message.
+  2  usage        Bad flags, arguments or unsupported flag combination. Nothing was sent to a store.
+  3  not_found    Unknown app alias, missing App Store Connect id / Play package, or the target version/track does not exist.
+  4  auth         Credentials are missing, invalid, expired, or lack the role/permission.
+  5  precondition A state guard refused the action: version/build/track in the wrong state, missing metadata, signing problem...
+  6  upstream     Transient store/network problem (5xx, rate limit, timeout). Safe to retry with backoff.
+
+JSON OUTPUT (-o json: one envelope on stdout; command data is `result`)
+  result.app: string
+  result.requests: [object]
+  result.reports: [object] (optional)
+  result.report: object (optional)
+  result.instances: [object] (optional)
+  result.instance: object (optional)
+  result.header: [string] (optional)
+  result.rows: [[string]] (optional)
+  result.row_count: int (optional)
+  result.truncated: bool (optional)
+
+EXAMPLES
+  appctl reports apple analytics cabinet-doors
+  appctl reports apple analytics cabinet-doors --report "App Downloads Standard" --granularity DAILY -o json
+  appctl reports apple analytics android-only-app
+  appctl reports apple analytics cabinet-doors
+  appctl reports apple analytics cabinet-doors --report "App Downloads Standard" --granularity DAILY -o json
+  appctl reports apple analytics cabinet-doors
+      # ends HUMAN_ACTION_REQUIRED when the app has no ONGOING request yet or the key lacks the Admin role  [FAILURE SCENARIO]
+
+COMMON ERRORS
+  HUMAN_ACTION_REQUIRED                exit 5  The run is paused: only the human owner can do the next step.
+      fix: Do exactly the step in error.next_actions (a human, in the named session/host).
+  NO_ASC_ID                            exit 3  The app has no App Store Connect id (Android-only app).
+      fix: Use an app that exists on the App Store, or add its ASCAppID to core/config/config.go.
+  UNKNOWN_APP                          exit 3  The app alias, Play package or App Store Connect id is not configured.
+      fix: Use an alias from `appctl apps` (or a Play package / ASC id of a configured app).
+  USAGE_ERROR                          exit 2  Bad flags, arguments or command.
+      fix: Correct the command line using `appctl capabilities --command "<command>"`.
+  (every code: appctl errors; guide: appctl help troubleshooting-index)
+
+SIDE EFFECTS
+  - None: read-only.
+
+UNDO
+  Nothing to undo.
+
+NOTES
+  Read-only; never creates a report request. Needs the Admin-role key.
+
+SEE ALSO
+  reports apple analytics-setup
+  installs
+  help human-steps
+  appctl capabilities --command "reports apple analytics"
+  appctl help troubleshooting-index
+```
+
+### appctl reports apple analytics-setup
+
+```text
+appctl reports apple analytics-setup - One-time setup: create the ONGOING analytics report request (idempotent, --yes)
+
+Creates the ONGOING analytics report request that makes Apple start producing analytics reports for an app. This is a store WRITE, so
+it is a dry run unless --yes is given, and the owner approves it once per app.
+
+Idempotent: the app's existing requests are listed first; an existing ONGOING request is reported (status "exists") and nothing is
+created, so running it twice never makes a duplicate. The result lists the request ids. Apple produces the first report instances up to
+48 hours after creation. Pass an <app>, or --all for every registry app that has an App Store Connect id.
+Needs a key with the Admin role: a 401/403 ends HUMAN_ACTION_REQUIRED naming the role.
+
+WHEN TO USE
+  Once per app, after the owner approves: make Apple start producing analytics reports.
+
+USAGE
+  appctl reports apple analytics-setup [app] [flags]
+
+FLAGS
+  --all                          bool      Every registry app that has an App Store Connect id
+  --dry-run                      bool      Only report what would be created
+  --yes                          bool      Really create the request (default: dry run)
+
+EXIT CODES
+  0  ok           The command succeeded (verdict pass, or warn with only informational warnings).
+  1  failure      Generic or unclassified failure; read error.code and error.message.
+  2  usage        Bad flags, arguments or unsupported flag combination. Nothing was sent to a store.
+  3  not_found    Unknown app alias, missing App Store Connect id / Play package, or the target version/track does not exist.
+  4  auth         Credentials are missing, invalid, expired, or lack the role/permission.
+  5  precondition A state guard refused the action: version/build/track in the wrong state, missing metadata, signing problem...
+  6  upstream     Transient store/network problem (5xx, rate limit, timeout). Safe to retry with backoff.
+
+JSON OUTPUT (-o json: one envelope on stdout; command data is `result`)
+  result.mode: string
+  result.items: [object]
+
+EXAMPLES
+  appctl reports apple analytics-setup cabinet-doors
+  appctl reports apple analytics-setup cabinet-doors --yes
+  appctl reports apple analytics-setup --all --yes -o json
+  appctl reports apple analytics-setup cabinet-doors
+  appctl reports apple analytics-setup cabinet-doors --yes
+  appctl reports apple analytics-setup --all --yes -o json
+  appctl reports apple analytics-setup
+      # fails USAGE_ERROR: give an app or --all  [FAILURE SCENARIO]
+
+COMMON ERRORS
+  HUMAN_ACTION_REQUIRED                exit 5  The run is paused: only the human owner can do the next step.
+      fix: Do exactly the step in error.next_actions (a human, in the named session/host).
+  NO_ASC_ID                            exit 3  The app has no App Store Connect id (Android-only app).
+      fix: Use an app that exists on the App Store, or add its ASCAppID to core/config/config.go.
+  UNKNOWN_APP                          exit 3  The app alias, Play package or App Store Connect id is not configured.
+      fix: Use an alias from `appctl apps` (or a Play package / ASC id of a configured app).
+  USAGE_ERROR                          exit 2  Bad flags, arguments or command.
+      fix: Correct the command line using `appctl capabilities --command "<command>"`.
+  (every code: appctl errors; guide: appctl help troubleshooting-index)
+
+SIDE EFFECTS
+  - Changes store state, but only with --yes; without it the command is a dry run.
+
+UNDO
+  See appctl help limitations and the journal (appctl journal) for what was done; per-store undo commands are in the related guides.
+
+NOTES
+  Store write, idempotent: lists existing requests first and never creates a duplicate.
+
+SEE ALSO
+  reports apple analytics
+  help human-steps
+  appctl capabilities --command "reports apple analytics-setup"
   appctl help troubleshooting-index
 ```
 
@@ -8283,7 +8465,7 @@ Exit codes: 0 ok, 1 failure, 2 usage, 3 not found, 4 auth, 5 precondition/human 
 
 Generated by `appctl docs --coverage` (also `appctl help coverage`). Every manual step of the Weekend Playbook 1.1.0 and Cabinet Doors 5.0.1 releases maps to an appctl command and a test; `TestCoverageAndFrictions` fails if a row points to a command, flag or test that does not exist.
 
-Rows: 84
+Rows: 86
 
 | Platform | Manual step | appctl | Test | Status |
 |---|---|---|---|---|
@@ -8362,6 +8544,8 @@ Rows: 84
 | BOTH | List every app on both store accounts and which are missing from the registry | `appctl apps discover` | `TestAppsDiscover` | codified |
 | BOTH | Know whether a store asks the owner to fix a policy issue or App Review rejection | `appctl policy status` | `TestPolicyStatus` | codified |
 | ANDROID | Tell a not-yet-propagated Play reports grant from a wrong bucket id, and name the financial-reports permission | `appctl diagnose` | `TestPlayReportsBucketCausesAndFinancialPermission` | codified |
+| IOS | Read Apple analytics reports (instances, segments) without creating a report request | `appctl reports apple analytics` | `TestAnalyticsReadNeverCreates` | codified |
+| IOS | One-time creation of the ONGOING analytics report request, owner-approved, idempotent | `appctl reports apple analytics-setup` | `TestAnalyticsSetupIsIdempotentAndGated` | codified |
 | BOTH | Which hosts run which build, and which are behind main | `appctl self status --hosts` | `TestSelfStatus` | codified |
 | BOTH | Long builds exceed tool timeouts: tracked background jobs, never pkill | `appctl jobs cancel` | `TestJobs` | codified |
 | BOTH | Run a build/sign/release detached and collect it later | `appctl release run --detach` | `TestJobs` | codified |
@@ -8400,4 +8584,5 @@ Rows: 84
 | 22 | Play installs, acquisition, crash, earnings and sales reports failed with an opaque GCS 403 (UPSTREAM_REJECTED): the service account lacks the Play Console grant 'View app information and download bulk reports' | every Play report command maps the bucket 403/401 to HUMAN_ACTION_REQUIRED with the exact console step and next actions; appctl diagnose --store google has a play.reports_bucket check that names the missing grant (storage.objects.list); the step is in help human-steps | `appctl reports play files` | `TestPlayReportsForbiddenIsHumanAction` |
 | 23 | Play vitals returned 403 from the Reporting API and nobody knew which Play Console permission was missing | appctl vitals maps the 403 to HUMAN_ACTION_REQUIRED naming 'View app quality information (read-only)' with the console path; no-data and unknown-package answers are VITALS_UNAVAILABLE, and in a two-store read one failing store is a partial result (exit 7) instead of hiding the other store | `appctl vitals` | `TestVitalsFailuresAreClear` |
 | 24 | Apps outside the registry (Pillbox, AbracaFlash, ...) could not be checked against the stores, and nothing listed what the accounts hold | published --package/--bundle-id checks any app by store id without an alias; apps discover lists every app of the App Store Connect account and every app the Play service account sees, marks registry membership, and states the Play limitation (no API enumerates a whole developer account) | `appctl apps discover` | `TestAppsDiscover` |
+| 25 | Reading install stats silently created an Apple analytics report request, a store write hidden in a read command | the read path never creates a request; the one-time creation is reports apple analytics-setup (dry run unless --yes, idempotent: lists existing requests first, never a duplicate, prints request ids); a missing request or an Admin-role 403 ends HUMAN_ACTION_REQUIRED with the step | `appctl reports apple analytics-setup` | `TestAnalyticsSetupIsIdempotentAndGated` |
 

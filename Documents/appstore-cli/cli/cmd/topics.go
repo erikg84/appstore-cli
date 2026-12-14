@@ -199,6 +199,10 @@ appctl stops (exit 5, error HUMAN_ACTION_REQUIRED, result.blocked and error.next
                             reports play earnings and sales fail with HUMAN_ACTION_REQUIRED naming that permission.
   POLICY STATUS             Play Policy status and Apple Resolution Center have no API: appctl policy status <app> returns
                             HUMAN_ACTION_REQUIRED with the console link.
+  APPLE ANALYTICS KEY       the Analytics Reports API needs an App Store Connect API key with the Admin role (Users and Access > Integrations);
+                            set ASC_ANALYTICS_KEY_FILE/_KEY_ID/_ISSUER_ID. Without it reports apple analytics ends HUMAN_ACTION_REQUIRED.
+  APPLE ANALYTICS REQUEST   once per app, after the owner approves: appctl reports apple analytics-setup <app> --yes (idempotent, never a duplicate);
+                            Apple produces the first reports up to 48 hours later. Reading never creates a request.
   PLAY VITALS (403)         same screen, tick "View app quality information (read-only)"; until then appctl vitals --store android fails
                             with HUMAN_ACTION_REQUIRED.
 Then continue: appctl release resume <run-id> --yes (or the command named in result.blocked.resume_command).

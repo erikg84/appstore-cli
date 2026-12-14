@@ -29,4 +29,12 @@ func init() {
 		See:      []string{"help human-steps", "history", "reviews list"}})
 	regHelp("policy", helpSpec{Long: "Read-only policy views. appctl never answers App Review or Play policy messages.",
 		Examples: []helpEx{{Cmd: "appctl policy status cabinet-doors"}, {Cmd: "appctl policy status cabinet-doors --store ios"}, {Cmd: "appctl policy status nosuchapp", Fail: true, Note: "fails UNKNOWN_APP"}}})
+	regHelp("reports apple analytics", helpSpec{When: "Apple analytics datasets (downloads, sessions, crashes) that the Sales reports do not cover.",
+		Examples: []helpEx{{Cmd: "appctl reports apple analytics cabinet-doors"}, {Cmd: "appctl reports apple analytics cabinet-doors --report \"App Downloads Standard\" --granularity DAILY -o json"}, {Cmd: "appctl reports apple analytics cabinet-doors", Note: "ends HUMAN_ACTION_REQUIRED when the app has no ONGOING request yet or the key lacks the Admin role", Fail: true}},
+		See:      []string{"reports apple analytics-setup", "installs", "help human-steps"}})
+	regHelp("reports apple analytics-setup", helpSpec{When: "Once per app, after the owner approves: make Apple start producing analytics reports.",
+		Examples: []helpEx{{Cmd: "appctl reports apple analytics-setup cabinet-doors"}, {Cmd: "appctl reports apple analytics-setup cabinet-doors --yes"}, {Cmd: "appctl reports apple analytics-setup --all --yes -o json"}, {Cmd: "appctl reports apple analytics-setup", Note: "fails USAGE_ERROR: give an app or --all", Fail: true}},
+		See:      []string{"reports apple analytics", "help human-steps"}})
+	regHelp("reports apple", helpSpec{Long: "Apple Analytics Reports API: read the reports Apple produces for an app, and the one-time setup that makes Apple start producing them.",
+		Examples: []helpEx{{Cmd: "appctl reports apple analytics cabinet-doors"}, {Cmd: "appctl reports apple analytics-setup cabinet-doors"}, {Cmd: "appctl reports apple analytics nosuchapp", Fail: true, Note: "fails UNKNOWN_APP"}}})
 }

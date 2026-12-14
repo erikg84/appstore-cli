@@ -147,7 +147,11 @@ No data (too few users, no build) is VITALS_UNAVAILABLE; a missing Play grant is
 						m = "crash"
 					}
 					p, err := loadPlayVitals(app.PlayPackage, m, days)
-					if err != nil {
+					if isInsufficient(err) {
+						res.Google = &p
+						res.Stores = append(res.Stores, insufficientStatus("google", err))
+						rowOK()
+					} else if err != nil {
 						res.Stores = append(res.Stores, storeFailure("google", err))
 						rowFailed(err, "google", args[0])
 					} else {
@@ -168,7 +172,11 @@ No data (too few users, no build) is VITALS_UNAVAILABLE; a missing Play grant is
 						m = ""
 					}
 					a, err := loadAppleVitals(app.ASCAppID, m)
-					if err != nil {
+					if isInsufficient(err) {
+						res.Apple = &a
+						res.Stores = append(res.Stores, insufficientStatus("apple", err))
+						rowOK()
+					} else if err != nil {
 						res.Stores = append(res.Stores, storeFailure("apple", err))
 						rowFailed(err, "apple", args[0])
 					} else {
@@ -188,6 +196,18 @@ No data (too few users, no build) is VITALS_UNAVAILABLE; a missing Play grant is
 	cmd.Flags().StringVar(&metric, "metric", "", "Google: crash|anr|startup|rendering|wakeups|wakelocks; Apple: launch|hangs|disk|memory|battery|termination|animation")
 	cmd.Flags().IntVar(&days, "days", 28, "Window in days (Google series)")
 	return cmd
+}
+
+// isInsufficient: the store has no vitals for the app (too few users, no data window). That is an answer, not a failure.
+func isInsufficient(err error) bool {
+	var e *apperr.Error
+	return errors.As(err, &e) && e.Code == apperr.CodeVitalsUnavailable
+}
+
+func insufficientStatus(store string, err error) storeStatus {
+	st := storeFailure(store, err)
+	st.Status = "insufficient_data"
+	return st
 }
 
 func storeFailure(store string, err error) storeStatus {

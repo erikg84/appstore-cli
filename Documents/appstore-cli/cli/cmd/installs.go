@@ -144,7 +144,7 @@ func loadIOSInstallStats(appID, appName, yearMonth, breakdown string) ([]store.I
 	if err != nil {
 		downloadRows, err = newASCClient().GetDownloadStats(appID)
 		if err != nil {
-			return nil, fmt.Errorf("ios download stats unavailable: %w", err)
+			return nil, analyticsErr(fmt.Errorf("ios download stats unavailable: %w", err))
 		}
 	}
 	downloadStats := store.ParseInstallStats(downloadRows, "ios", appName)

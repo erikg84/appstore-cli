@@ -21,7 +21,7 @@ const (
 // permission and for a bucket that does not exist, so appctl cannot tell them apart and never guesses a bucket id.
 func playReportsGrantStep() string {
 	id, src := play.ReportsBucket()
-	return fmt.Sprintf(`the 403 on bucket %s (from %s) has two possible causes. (a) The grant "View app information and download bulk reports (read-only)" for the service account (the client_email of PLAY_KEY_FILE) was only just given: Google says it can take up to 24 hours to propagate, so retry later (appctl diagnose --store google, check play.reports_bucket). (b) The bucket id is wrong: open Play Console > Download reports > any report > "Copy Cloud Storage URI", read the id in gs://pubsite_prod_<id>/..., and export PLAY_REPORTS_BUCKET=pubsite_prod_<id> (appctl never guesses it)`, id, src)
+	return fmt.Sprintf(`the 403 on bucket %s (from %s) has two possible causes. (a) Access granted in Play Console but not yet propagated to the reports bucket: if the Console shows the service account (the client_email of PLAY_KEY_FILE) Active with "View app information and download bulk reports (read-only)" and the bucket id below matches the Console, this is it; Google can take up to 24 hours, so retry later (appctl diagnose --store google, check play.reports_bucket). (b) The bucket id is wrong: open Play Console > Download reports > any report > "Copy Cloud Storage URI", read the id in gs://pubsite_prod_<id>/..., and export PLAY_REPORTS_BUCKET=pubsite_prod_<id> (appctl never guesses it)`, id, src)
 }
 
 func isForbidden(err error) bool {
