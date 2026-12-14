@@ -68,19 +68,51 @@ func isLocalHost(h string) bool {
 	return h == "local" || h == "localhost" || h == hostLabel()
 }
 
-func hostRun(ctx context.Context, host, script string) (procResult, error) {
-	if isLocalHost(host) {
-		return runProc(ctx, procSpec{Name: "bash", Args: []string{"-s"}, Stdin: script, Quiet: true})
-	}
-	return runProc(ctx, procSpec{Name: "ssh", Args: []string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, "bash -s"}, Stdin: script, Quiet: true})
+// sshNoise are banner/warning fragments OpenSSH prints on stderr with exit status 0 (or alongside a real
+// error); they are never a failure by themselves (the exit status decides) and are dropped from details.
+var sshNoise = []string{
+	"post-quantum", "store now, decrypt later", "server may need to be upgraded", "openssh.com/pq",
+	"failed to create stream fd", "permanently added", "pseudo-terminal will not be allocated",
 }
 
-// hostExec runs one command string through the host's default ssh shell (cmd.exe on Windows).
+// cleanSSH removes known ssh banner lines from combined process output.
+func cleanSSH(s string) string {
+	var keep []string
+	for _, l := range strings.Split(s, "\n") {
+		low := strings.ToLower(l)
+		noisy := strings.HasPrefix(strings.TrimSpace(l), "** ")
+		for _, n := range sshNoise {
+			if strings.Contains(low, n) {
+				noisy = true
+			}
+		}
+		if !noisy {
+			keep = append(keep, l)
+		}
+	}
+	return strings.TrimSpace(strings.Join(keep, "\n"))
+}
+
+func cleaned(r procResult, err error) (procResult, error) {
+	r.Tail = cleanSSH(r.Tail)
+	return r, err
+}
+
+func hostRun(ctx context.Context, host, script string) (procResult, error) {
+	if isLocalHost(host) {
+		return cleaned(runProc(ctx, procSpec{Name: "bash", Args: []string{"-s"}, Stdin: script, Quiet: true}))
+	}
+	return cleaned(runProc(ctx, procSpec{Name: "ssh", Args: []string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, "bash -s"}, Stdin: script, Quiet: true}))
+}
+
+// hostExec runs one command through the host's default ssh shell (cmd.exe on Windows). Never prefix
+// "cmd /c": sshd already wraps the string and the extra layer leaves a stray quote ('ver"' is not recognized).
+// Commands must not start with a double quote; anything with quoting goes through winScript.
 func hostExec(ctx context.Context, host, command string) (procResult, error) {
 	if isLocalHost(host) {
 		return procResult{}, fmt.Errorf("hostExec is for remote Windows hosts")
 	}
-	return runProc(ctx, procSpec{Name: "ssh", Args: []string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, command}, Quiet: true})
+	return cleaned(runProc(ctx, procSpec{Name: "ssh", Args: []string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, command}, Quiet: true}))
 }
 
 func hostCopy(ctx context.Context, host, local, remote string) error {
@@ -88,7 +120,7 @@ func hostCopy(ctx context.Context, host, local, remote string) error {
 		_, err := runProc(ctx, procSpec{Name: "bash", Args: []string{"-c", fmt.Sprintf("cp %s \"%s\"", shq(local), remote)}, Quiet: true})
 		return err
 	}
-	r, err := runProc(ctx, procSpec{Name: "scp", Args: []string{"-o", "BatchMode=yes", local, host + ":" + strings.ReplaceAll(remote, "$HOME/", "")}, Quiet: true})
+	r, err := cleaned(runProc(ctx, procSpec{Name: "scp", Args: []string{"-o", "BatchMode=yes", local, host + ":" + strings.ReplaceAll(remote, "$HOME/", "")}, Quiet: true}))
 	if err != nil && strings.TrimSpace(r.Tail) != "" {
 		return fmt.Errorf("%v: %s", err, oneLine(r.Tail, 300))
 	}
@@ -263,6 +295,21 @@ func (e unsupportedOSError) Error() string {
 }
 
 func detectPlatform(ctx context.Context, host string) (goos, goarch string, err error) {
+	// Windows first: its default shell answers plain `ver`; a POSIX host does not. (Probing uname first
+	// could hit a WSL or Git bash on a Windows box and mislabel it Linux.)
+	w, werr := hostExec(ctx, host, "ver")
+	if werr != nil || !strings.Contains(strings.ToLower(w.Tail), "windows") {
+		if o, oerr := hostExec(ctx, host, "echo %OS%"); oerr == nil && strings.Contains(strings.ToLower(o.Tail), "windows_nt") {
+			w, werr = o, nil
+		}
+	}
+	if werr == nil && strings.Contains(strings.ToLower(w.Tail), "windows") {
+		arch := "amd64"
+		if a, aerr := hostExec(ctx, host, "echo %PROCESSOR_ARCHITECTURE%"); aerr == nil && strings.Contains(strings.ToUpper(a.Tail), "ARM64") {
+			arch = "arm64"
+		}
+		return "windows", arch, nil
+	}
 	r, uerr := hostRun(ctx, host, "uname -sm\n")
 	f := strings.Fields(strings.TrimSpace(r.Tail))
 	low := strings.ToLower(r.Tail)
@@ -285,17 +332,8 @@ func detectPlatform(ctx context.Context, host string) (goos, goarch string, err 
 		}
 		return goos, goarch, nil
 	}
-	// uname failed or is unknown: a Windows host answers cmd.exe's ver.
-	w, werr := hostExec(ctx, host, "cmd /c ver")
-	if werr == nil && strings.Contains(strings.ToLower(w.Tail), "windows") {
-		arch := "amd64"
-		if a, aerr := hostExec(ctx, host, "cmd /c echo %PROCESSOR_ARCHITECTURE%"); aerr == nil && strings.Contains(strings.ToUpper(a.Tail), "ARM64") {
-			arch = "arm64"
-		}
-		return "windows", arch, nil
-	}
 	if uerr != nil && werr != nil {
-		return "", "", apperr.Newf(apperr.CodeHostUnreachable, "host %s unreachable over ssh (uname and cmd /c ver both failed): %v %s", host, uerr, oneLine(r.Tail, 160))
+		return "", "", apperr.Newf(apperr.CodeHostUnreachable, "host %s unreachable: neither a Windows shell (ver) nor a POSIX shell (uname -sm) answered over ssh (ver: %v %s; uname: %v %s); check `ssh %s ver` by hand", host, werr, oneLine(w.Tail, 120), uerr, oneLine(r.Tail, 120), host)
 	}
 	return "", "", unsupportedOSError{host, strings.TrimSpace(firstNonEmptyStr(r.Tail, w.Tail))}
 }
@@ -425,77 +463,220 @@ func hasStr(l []string, s string) bool {
 }
 
 // ---- Windows ---------------------------------------------------------------
+//
+// Everything that needs quoting runs as a generated .cmd script that is scp'd to the user's profile
+// directory and executed through the default shell (the same ship-a-script rule as the POSIX hosts).
+// Plain one-liners (ver, echo, where, if exist) are sent directly and never start with a quote.
 
-const winDir = `%USERPROFILE%\.local\bin`
+type winTarget struct {
+	Profile string   // %USERPROFILE%
+	Where   []string // every `where appctl` hit, first = what PATH finds
+	Target  string   // the appctl.exe to replace or create
+	InPlace bool     // Target is the copy PATH already finds
+	Shadow  string   // first PATH hit that is NOT the target (needs a human)
+}
 
-func winInstall(ctx context.Context, host, bin string, res *selfHostResult, build selfBuild) bool {
-	steps := []struct{ what, cmd string }{
-		{"create directory", `cmd /c "cd /d %USERPROFILE% && if not exist .local\bin mkdir .local\bin"`},
-	}
-	for _, s := range steps {
-		if r, err := hostExec(ctx, host, s.cmd); err != nil {
-			res.Status, res.Detail = "failed", s.what+": "+oneLine(r.Tail+" "+err.Error(), 300)
-			return false
+const winNewName = "appctl-self-new.exe"
+
+func winLines(s string) []string {
+	var out []string
+	for _, l := range strings.Split(s, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			out = append(out, l)
 		}
 	}
-	if err := hostCopy(ctx, host, bin, ".local/bin/appctl.new.exe"); err != nil {
-		res.Status, res.Detail = "failed", "scp: "+oneLine(err.Error(), 300)
+	return out
+}
+
+func winUnder(p, dir string) bool {
+	p, dir = strings.ToLower(p), strings.ToLower(strings.TrimRight(dir, `\`))
+	return dir != "" && strings.HasPrefix(p, dir+`\`)
+}
+
+// winResolve decides where appctl.exe goes: replace in place the copy `where appctl` finds when it lives
+// under the user's profile (that is what PATH already resolves), else %USERPROFILE%\.local\bin.
+func winResolve(ctx context.Context, host string) (winTarget, error) {
+	var t winTarget
+	r, err := hostExec(ctx, host, "echo %USERPROFILE%")
+	lines := winLines(r.Tail)
+	if err != nil || len(lines) == 0 || strings.Contains(lines[len(lines)-1], "%") {
+		return t, fmt.Errorf("cannot read %%USERPROFILE%% on %s: %v %s", host, err, oneLine(r.Tail, 120))
+	}
+	t.Profile = lines[len(lines)-1]
+	if w, werr := hostExec(ctx, host, "where appctl"); werr == nil {
+		t.Where = winLines(w.Tail)
+	}
+	t.Target = t.Profile + `\.local\bin\appctl.exe`
+	if len(t.Where) > 0 && winUnder(t.Where[0], t.Profile) && strings.HasSuffix(strings.ToLower(t.Where[0]), `appctl.exe`) {
+		t.Target, t.InPlace = t.Where[0], true
+	} else if len(t.Where) > 0 {
+		t.Shadow = t.Where[0]
+	}
+	return t, nil
+}
+
+func winScriptRun(ctx context.Context, host, name, body string) (procResult, error) {
+	f, err := os.CreateTemp("", "appctl-self-*.cmd")
+	if err != nil {
+		return procResult{}, err
+	}
+	defer os.Remove(f.Name())
+	_, _ = f.WriteString(strings.ReplaceAll(body, "\n", "\r\n"))
+	f.Close()
+	if err := hostCopy(ctx, host, f.Name(), name); err != nil {
+		return procResult{}, fmt.Errorf("scp of %s: %v", name, err)
+	}
+	r, rerr := hostExec(ctx, host, name)
+	_, _ = hostExec(ctx, host, "del "+name)
+	return r, rerr
+}
+
+func winInstallScript(target string) string {
+	return `@echo off
+setlocal
+set "NEW=%USERPROFILE%\` + winNewName + `"
+set "T=` + target + `"
+for %%I in ("%T%") do set "D=%%~dpI"
+if not exist "%D%" mkdir "%D%"
+if exist "%T%.previous" del /f /q "%T%.previous"
+if exist "%T%" (
+  move /y "%T%" "%T%.previous" >nul
+  if errorlevel 1 (
+    echo STEP_FAILED=keep-previous-copy
+    exit /b 2
+  )
+)
+move /y "%NEW%" "%T%" >nul
+if errorlevel 1 (
+  echo STEP_FAILED=move-new-copy
+  if exist "%T%.previous" move /y "%T%.previous" "%T%" >nul
+  exit /b 3
+)
+"%T%" --help >nul 2>&1
+if errorlevel 1 (
+  echo STEP_FAILED=verify-help
+  del /f /q "%T%"
+  if exist "%T%.previous" move /y "%T%.previous" "%T%" >nul
+  exit /b 4
+)
+for /f "delims=" %%v in ('"%T%" --version 2^>^&1') do echo VERSION=%%v
+echo INSTALLED=%T%
+exit /b 0
+`
+}
+
+func winRollbackScript(target string) string {
+	return `@echo off
+setlocal
+set "T=` + target + `"
+if not exist "%T%.previous" (
+  echo NO_PREVIOUS
+  exit /b 3
+)
+move /y "%T%" "%T%.swap" >nul
+if errorlevel 1 (
+  echo STEP_FAILED=swap
+  exit /b 2
+)
+move /y "%T%.previous" "%T%" >nul
+if errorlevel 1 (
+  move /y "%T%.swap" "%T%" >nul
+  echo STEP_FAILED=restore
+  exit /b 4
+)
+move /y "%T%.swap" "%T%.previous" >nul
+for /f "delims=" %%v in ('"%T%" --version 2^>^&1') do echo VERSION=%%v
+exit /b 0
+`
+}
+
+func winVersionScript(target string) string {
+	return "@echo off\nfor /f \"delims=\" %%v in ('\"" + target + "\" --version 2^>^&1') do echo VERSION=%%v\n"
+}
+
+func winVersionOf(ctx context.Context, host, target string) (string, error) {
+	r, err := winScriptRun(ctx, host, "appctl-self-run.cmd", winVersionScript(target))
+	return parseKV(r.Tail)["VERSION"], err
+}
+
+func winSteps(t winTarget, version string, goarch string) []string {
+	where := "install to " + t.Target
+	if t.InPlace {
+		where = "replace in place the copy PATH already finds: " + t.Target
+	}
+	steps := []string{
+		fmt.Sprintf("go build windows/%s (appctl.exe, version %s)", goarch, version),
+		"scp to %USERPROFILE%\\" + winNewName,
+		"generated .cmd script (scp'd, run through the default cmd shell): " + where,
+		"keep the current copy as " + t.Target + ".previous (rollback point), move the new one in, verify appctl.exe --help (the old copy is restored if it fails)",
+		"re-check `where appctl`: the first hit must be the installed copy",
+	}
+	if t.Shadow != "" {
+		steps = append(steps, "human action: "+t.Shadow+" shadows the new copy (not under the user profile)")
+	}
+	return steps
+}
+
+// winPathCheck compares `where appctl` with the target; the Windows PATH edit itself stays a human action.
+func winPathCheck(ctx context.Context, host, target string, res *selfHostResult) {
+	w, err := hostExec(ctx, host, "where appctl")
+	lines := winLines(w.Tail)
+	if err != nil || len(lines) == 0 {
+		res.Warnings = append(res.Warnings, "plain `appctl` is not on the PATH of "+host)
+	} else {
+		res.LoginPath = lines[0]
+		if strings.EqualFold(lines[0], target) {
+			return
+		}
+		res.Warnings = append(res.Warnings, fmt.Sprintf("plain `appctl` on %s resolves to %s, not the installed %s", host, lines[0], target))
+	}
+	res.HumanActions = append(res.HumanActions, fmt.Sprintf(`on %s, in PowerShell: [Environment]::SetEnvironmentVariable('Path', "%s;" + [Environment]::GetEnvironmentVariable('Path','User'), 'User') (then open a new session), or delete the older copy. appctl does not edit the Windows PATH itself`, host, filepath.Dir(strings.ReplaceAll(target, `\`, "/"))))
+}
+
+func winInstall(ctx context.Context, host, bin string, t winTarget, res *selfHostResult) bool {
+	if err := hostCopy(ctx, host, bin, winNewName); err != nil {
+		res.Status, res.Detail = "failed", "scp: "+oneLine(err.Error(), 400)
 		return false
 	}
-	swap := `cmd /c "cd /d ` + winDir + ` && (if exist appctl.exe copy /y appctl.exe appctl.exe.previous >nul) && move /y appctl.new.exe appctl.exe >nul"`
-	if r, err := hostExec(ctx, host, swap); err != nil {
-		res.Status, res.Detail = "failed", "swap (is appctl.exe running? close it): "+oneLine(r.Tail+" "+err.Error(), 300)
+	r, err := winScriptRun(ctx, host, "appctl-self-install.cmd", winInstallScript(t.Target))
+	kv := parseKV(r.Tail)
+	res.Path = t.Target
+	if err != nil || kv["STEP_FAILED"] != "" {
+		res.Status = "failed"
+		res.Detail = fmt.Sprintf("windows install step %q failed (is appctl.exe running? close it and retry; the previous copy was restored): %s %v", kv["STEP_FAILED"], oneLine(r.Tail, 300), err)
 		return false
 	}
-	help, err := hostExec(ctx, host, `cmd /c "cd /d `+winDir+` && appctl.exe --help"`)
-	if err != nil || !strings.Contains(strings.ToLower(help.Tail), "appctl") {
-		res.Status, res.Detail = "failed", "verify appctl.exe --help failed; run: appctl self rollback --host "+host+" --yes: "+oneLine(help.Tail, 200)
-		return false
-	}
-	if v, err := hostExec(ctx, host, `cmd /c "cd /d `+winDir+` && appctl.exe --version"`); err == nil {
-		res.Version = lastLine(strings.TrimSpace(v.Tail))
-	}
-	res.Path = `%USERPROFILE%\.local\bin\appctl.exe`
-	winPathCheck(ctx, host, res)
+	res.Version = kv["VERSION"]
+	winPathCheck(ctx, host, t.Target, res)
 	return true
 }
 
-// winPathCheck compares `where appctl` with the installed copy; the PATH edit itself is a human action.
-func winPathCheck(ctx context.Context, host string, res *selfHostResult) {
-	w, err := hostExec(ctx, host, "cmd /c where appctl")
-	if err != nil {
-		res.Warnings = append(res.Warnings, "plain `appctl` is not on the PATH of "+host)
-	} else {
-		first := lastLineFirst(w.Tail)
-		res.LoginPath = first
-		if first != "" && !strings.Contains(strings.ToLower(first), `.local\bin\appctl.exe`) {
-			res.Warnings = append(res.Warnings, fmt.Sprintf("plain `appctl` on %s resolves to %s (e.g. an old cargo build), not %%USERPROFILE%%\\.local\\bin\\appctl.exe", host, first))
-		} else if first != "" {
-			return
-		}
-	}
-	res.HumanActions = append(res.HumanActions, fmt.Sprintf(`on %s, in PowerShell: [Environment]::SetEnvironmentVariable('Path', "$env:USERPROFILE\.local\bin;" + [Environment]::GetEnvironmentVariable('Path','User'), 'User')  (then open a new session; or delete the old copy, e.g. %%USERPROFILE%%\.cargo\bin\appctl.exe). appctl does not edit the Windows PATH itself`, host))
-}
-
-func lastLineFirst(s string) string {
-	for _, l := range strings.Split(s, "\n") {
-		if l = strings.TrimSpace(l); l != "" {
-			return l
-		}
-	}
-	return ""
-}
-
 func winRollback(ctx context.Context, host string, res *selfHostResult) {
-	cmd := `cmd /c "cd /d ` + winDir + ` && if exist appctl.exe.previous (copy /y appctl.exe appctl.exe.swap >nul && move /y appctl.exe.previous appctl.exe >nul && move /y appctl.exe.swap appctl.exe.previous >nul) else (exit /b 3)"`
-	if r, err := hostExec(ctx, host, cmd); err != nil {
-		res.Status, res.Detail = "failed", "no rollback point on this host (appctl.exe.previous missing) or it could not be swapped: "+oneLine(r.Tail+" "+err.Error(), 200)
+	t, err := winResolve(ctx, host)
+	if err != nil {
+		res.Status, res.Detail = "failed", err.Error()
 		return
 	}
-	res.Status = "rolled-back"
-	if v, err := hostExec(ctx, host, `cmd /c "cd /d `+winDir+` && appctl.exe --version"`); err == nil {
-		res.Version = lastLine(strings.TrimSpace(v.Tail))
+	cands := append([]string(nil), t.Where...)
+	cands = append(cands, t.Profile+`\.local\bin\appctl.exe`)
+	target := ""
+	for _, c := range cands {
+		if r, e := hostExec(ctx, host, `if exist `+`"`+c+`.previous"`+` echo YES`); e == nil && strings.Contains(r.Tail, "YES") {
+			target = c
+			break
+		}
 	}
+	if target == "" {
+		res.Status, res.Detail = "failed", "no rollback point on this host: no appctl.exe.previous next to "+strings.Join(cands, ", ")
+		return
+	}
+	r, err := winScriptRun(ctx, host, "appctl-self-rollback.cmd", winRollbackScript(target))
+	kv := parseKV(r.Tail)
+	if err != nil || kv["STEP_FAILED"] != "" {
+		res.Status, res.Detail = "failed", fmt.Sprintf("windows rollback step %q failed: %s %v", kv["STEP_FAILED"], oneLine(r.Tail, 300), err)
+		return
+	}
+	res.Status, res.Version, res.Path = "rolled-back", kv["VERSION"], target
 }
 
 // ---- install / rollback / status -------------------------------------------
@@ -524,13 +705,15 @@ func installOne(ctx context.Context, host string, o installOpts) selfHostResult 
 	version := o.build.Version
 	rel := fmt.Sprintf("%s-%s", version, time.Now().UTC().Format("20060102T150405Z"))
 	res.Release = rel
+	var wt winTarget
 	if goos == "windows" {
-		res.Steps = []string{
-			fmt.Sprintf("go build windows/%s (appctl.exe, version %s)", goarch, version),
-			`scp to %USERPROFILE%\.local\bin\appctl.new.exe`,
-			`keep the current copy as appctl.exe.previous (rollback point), then move the new copy over appctl.exe`,
-			"verify: appctl.exe --help, then compare `where appctl` with the installed copy",
+		var werr error
+		if wt, werr = winResolve(ctx, host); werr != nil {
+			res.Status, res.Detail = "failed", oneLine(werr.Error(), 300)
+			return res
 		}
+		res.Steps = winSteps(wt, version, goarch)
+		res.Path = wt.Target
 	} else {
 		res.Steps = []string{
 			fmt.Sprintf("go build %s/%s (version %s, commit %s)", goos, goarch, version, shortSHA(o.build.Commit)),
@@ -553,7 +736,7 @@ func installOne(ctx context.Context, host string, o installOpts) selfHostResult 
 		return res
 	}
 	if goos == "windows" {
-		if winInstall(ctx, host, bin, &res, o.build) {
+		if winInstall(ctx, host, bin, wt, &res) {
 			res.Status = "installed"
 		}
 		return res
@@ -635,7 +818,7 @@ func rollbackOne(ctx context.Context, host string, apply bool) selfHostResult {
 		res.Platform = goos + "/" + goarch
 	}
 	if goos == "windows" {
-		res.Steps = []string{`swap appctl.exe and appctl.exe.previous in %USERPROFILE%\.local\bin`, "verify appctl.exe --version"}
+		res.Steps = []string{"find the appctl.exe that has an appctl.exe.previous next to it (the copy `where appctl` finds, else %USERPROFILE%\\.local\\bin)", "swap the two files with a generated .cmd script", "verify appctl.exe --version"}
 		if apply {
 			winRollback(ctx, host, &res)
 		}
@@ -680,15 +863,25 @@ func statusOne(ctx context.Context, host string, cur selfBuild) selfHostResult {
 	}
 	res.Platform = goos + "/" + goarch
 	if goos == "windows" {
-		v, verr := hostExec(ctx, host, `cmd /c "cd /d `+winDir+` && appctl.exe --version"`)
-		res.Path = `%USERPROFILE%\.local\bin\appctl.exe`
-		if verr != nil {
-			res.Status, res.Detail = "missing", "appctl.exe is not installed in "+winDir+" (appctl self install --host "+host+" --yes)"
-			winPathCheck(ctx, host, &res)
+		t, terr := winResolve(ctx, host)
+		if terr != nil {
+			res.Status, res.Detail = "unreachable", oneLine(terr.Error(), 300)
 			return res
 		}
-		res.Version = lastLine(strings.TrimSpace(v.Tail))
-		winPathCheck(ctx, host, &res)
+		res.Path = t.Target
+		if len(t.Where) == 0 {
+			if r, e := hostExec(ctx, host, `if exist "`+t.Target+`" echo YES`); e != nil || !strings.Contains(r.Tail, "YES") {
+				res.Status, res.Detail = "missing", "no appctl.exe found by `where appctl` or at "+t.Target+" (appctl self install --host "+host+" --yes)"
+				return res
+			}
+		}
+		ver, verr := winVersionOf(ctx, host, t.Target)
+		if verr != nil || ver == "" {
+			res.Status, res.Detail = "missing", "appctl.exe at "+t.Target+" does not run: "+oneLine(fmt.Sprint(verr), 200)
+			return res
+		}
+		res.Version = ver
+		winPathCheck(ctx, host, t.Target, &res)
 	} else {
 		r, rerr := hostRun(ctx, host, verifyScript)
 		if rerr != nil {
@@ -706,6 +899,9 @@ func statusOne(ctx context.Context, host string, cur selfBuild) selfHostResult {
 		if kv["LOGIN_VERSION"] != "" && kv["LOGIN_VERSION"] != kv["INSTALLED_VERSION"] {
 			res.Warnings = append(res.Warnings, fmt.Sprintf("the login shell runs a different build (%s) than the installed one (%s)", kv["LOGIN_VERSION"], kv["INSTALLED_VERSION"]))
 		}
+	}
+	if lv := strings.ToLower(res.Version); strings.Contains(lv, "unknown flag") || strings.Contains(lv, "unrecognized") || strings.Contains(lv, "unexpected argument") {
+		res.Version = "legacy build (does not support --version)"
 	}
 	if m := commitRe.FindStringSubmatch(res.Version); m != nil {
 		res.Commit = m[1]
@@ -894,7 +1090,7 @@ func newSelfCmd() *cobra.Command {
 		mk("install", "Build appctl for each host's OS/arch and install it with a rollback point",
 			selfInstallLong, selfInstallExamples, "install", true),
 		mk("rollback", "Point appctl on each host back at the previous release",
-			`Reads $HOME/.local/share/appctl/previous on each host (Windows: swaps appctl.exe and appctl.exe.previous in %USERPROFILE%\.local\bin) and repoints $HOME/.local/bin/appctl at it (the release you rolled back from becomes the new previous, so running it twice flips back). Fails with SELF_INSTALL_FAILED when a host has no rollback point.`,
+			`Reads $HOME/.local/share/appctl/previous on each host (Windows: swaps appctl.exe and appctl.exe.previous next to the copy where appctl finds) and repoints $HOME/.local/bin/appctl at it (the release you rolled back from becomes the new previous, so running it twice flips back). Fails with SELF_INSTALL_FAILED when a host has no rollback point.`,
 			`  appctl self rollback --host mac-studio --yes
   appctl self rollback --hosts mac-studio,dualrig
   appctl self rollback --host never-installed --yes   # fails: no rollback point`, "rollback", false),
@@ -916,7 +1112,7 @@ const selfInstallLong = `For each host: detect the platform over ssh (uname -sm;
 
 PREREQUISITES it locates itself and names when missing: the Go toolchain (PATH, $GOROOT/bin, /opt/homebrew/bin, /usr/local/go/bin, ~/go/bin, ~/sdk/go*/bin) and the source checkout (--src, $APPCTL_SRC, source_dir in $APPCTL_HOME/config.json, the binary's own build metadata, its checkout, the cwd, known default paths). The first successful install records source_dir. A failed go build puts its stderr in result.hosts[].detail.
 
-WINDOWS (blackprime, blackpicollo): cross-builds windows/amd64 appctl.exe, scp to %USERPROFILE%\.local\bin\appctl.new.exe, keeps the current copy as appctl.exe.previous, moves the new one in place and verifies "appctl.exe --help". The Windows user PATH is never edited automatically: a shadowing copy (e.g. in %USERPROFILE%\.cargo\bin) is reported with a PowerShell human_action. Other operating systems are reported unsupported_os with manual steps. The local machine is handled without ssh. Without --yes only the plan is printed.`
+WINDOWS (blackprime, blackpicollo): detected with the default shell's plain "ver" / "echo %OS%" (never "cmd /c ...": sshd already wraps the command and the extra layer leaves a stray quote). All steps that need quoting run as a generated .cmd script that is scp'd to the profile directory and executed (CRLF, exit status decides). The new appctl.exe is scp'd, then the script keeps the current copy as appctl.exe.previous (rename, so a running exe is fine), moves the new one in and verifies "appctl.exe --help", restoring the old copy on failure. Target: the copy "where appctl" already finds when it lives under %USERPROFILE% (e.g. %USERPROFILE%\.cargo\bin\appctl.exe), replaced in place; otherwise %USERPROFILE%\.local\bin\appctl.exe, and the shadowing copy or the missing PATH entry is reported with a PowerShell human_action (appctl never edits the Windows PATH). Other operating systems are reported unsupported_os with manual steps. OpenSSH banner noise on stderr (post-quantum warning, "Failed to create stream fd") never counts as a failure and is stripped from details. The local machine is handled without ssh. Without --yes only the plan is printed.`
 
 const selfInstallExamples = `  appctl self install --hosts mac-studio --yes
   appctl self install --hosts all --fix-path

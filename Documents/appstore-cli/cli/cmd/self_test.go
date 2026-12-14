@@ -23,9 +23,15 @@ type fakeHost struct {
 	buildErr    string
 	winWhere    string
 	winVersion  string
+	noise       bool // prefix every ssh output with the OpenSSH post-quantum banner
+	winFail     string
+	winFiles    map[string]bool
+	scripts     map[string]string
 	cmds        []string
 	scp         []string
 }
+
+const pqBanner = "** WARNING: connection is not using a post-quantum key exchange algorithm.\n** This session may be vulnerable to \"store now, decrypt later\" attacks.\n** The server may need to be upgraded. See https://openssh.com/pq.html\n"
 
 type fleetFake struct {
 	mu     sync.Mutex
@@ -87,42 +93,27 @@ func useFleet(t *testing.T, hosts map[string]*fakeHost) (*fleetFake, string) {
 			}
 			return procResult{}, nil
 		case "scp":
-			h := ff.hosts[strings.SplitN(s.Args[len(s.Args)-1], ":", 2)[0]]
+			target := s.Args[len(s.Args)-1]
+			h := ff.hosts[strings.SplitN(target, ":", 2)[0]]
 			if h != nil {
-				h.scp = append(h.scp, s.Args[len(s.Args)-1])
+				h.scp = append(h.scp, target)
+				if b, err := os.ReadFile(s.Args[len(s.Args)-2]); err == nil && strings.HasSuffix(target, ".cmd") {
+					if h.scripts == nil {
+						h.scripts = map[string]string{}
+					}
+					h.scripts[strings.SplitN(target, ":", 2)[1]] = string(b)
+				}
 			}
 			return procResult{}, nil
 		case "ssh":
 			host, cmd := s.Args[len(s.Args)-2], s.Args[len(s.Args)-1]
 			h := ff.hosts[host]
 			if h == nil || h.kind == "dead" {
-				return procResult{Tail: "ssh: connect to host " + host + " port 22: Connection refused"}, errors.New("exit status 255")
+				return procResult{Tail: pqBanner + "ssh: connect to host " + host + " port 22: Connection refused"}, errors.New("exit status 255")
 			}
 			if cmd != "bash -s" {
 				h.cmds = append(h.cmds, cmd)
-				if h.kind != "windows" {
-					return procResult{Tail: "'cmd' is not recognized"}, errors.New("exit status 1")
-				}
-				switch {
-				case cmd == "cmd /c ver":
-					return procResult{Tail: "Microsoft Windows [Version 10.0.19045]"}, nil
-				case strings.Contains(cmd, "PROCESSOR_ARCHITECTURE"):
-					return procResult{Tail: "AMD64"}, nil
-				case strings.Contains(cmd, "where appctl"):
-					return procResult{Tail: h.winWhere}, nil
-				case strings.Contains(cmd, "--version"):
-					if h.winVersion == "" && !h.hasInstall {
-						return procResult{Tail: "not recognized"}, errors.New("exit status 1")
-					}
-					return procResult{Tail: firstNonEmptyStr(h.winVersion, curVer())}, nil
-				case strings.Contains(cmd, "--help"):
-					return procResult{Tail: "appctl - unified app store CLI"}, nil
-				case strings.Contains(cmd, "move /y appctl.new.exe"):
-					h.hasInstall = true
-				case strings.Contains(cmd, "exit /b 3") && !h.hasInstall:
-					return procResult{}, errors.New("exit status 3")
-				}
-				return procResult{}, nil
+				return ff.winCmd(h, cmd)
 			}
 			sc := s.Stdin
 			switch {
@@ -157,8 +148,96 @@ func useFleet(t *testing.T, hosts map[string]*fakeHost) (*fleetFake, string) {
 		}
 		return procResult{}, nil
 	}
+	inner := runProc
+	runProc = func(ctx context.Context, s procSpec) (procResult, error) {
+		r, err := inner(ctx, s)
+		if s.Name == "ssh" || s.Name == "scp" {
+			for host, h := range ff.hosts {
+				if h.noise && strings.Contains(strings.Join(s.Args, " "), host) {
+					r.Tail = pqBanner + r.Tail // ssh banner noise on stderr, exit status unaffected
+				}
+			}
+		}
+		return r, err
+	}
 	t.Cleanup(func() { goLookup, runProc, knownSourceDirs = oldGo, oldRun, oldKnown })
 	return ff, src
+}
+
+func scriptVar(body, name string) string {
+	for _, l := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		if strings.HasPrefix(l, `set "`+name+`=`) {
+			return strings.TrimSuffix(strings.TrimPrefix(l, `set "`+name+`=`), `"`)
+		}
+	}
+	return ""
+}
+
+// winCmd emulates cmd.exe as the default ssh shell. A command that starts with `cmd /c` reproduces the
+// real wrapper bug (a stray quote), so the code under test must never send one.
+func (ff *fleetFake) winCmd(h *fakeHost, cmd string) (procResult, error) {
+	if strings.HasPrefix(cmd, "cmd /c") || strings.HasPrefix(cmd, `"`) {
+		return procResult{Tail: `'` + strings.TrimPrefix(cmd, "cmd /c ") + `"' is not recognized as an internal or external command`}, errors.New("exit status 1")
+	}
+	if h.kind != "windows" {
+		if strings.HasPrefix(cmd, "echo ") {
+			return procResult{Tail: strings.TrimPrefix(cmd, "echo ")}, nil
+		}
+		return procResult{Tail: "bash: " + cmd + ": command not found"}, errors.New("exit status 127")
+	}
+	if h.winFiles == nil {
+		h.winFiles = map[string]bool{}
+	}
+	switch {
+	case cmd == "ver":
+		return procResult{Tail: "\nMicrosoft Windows [Version 10.0.26300.1]"}, nil
+	case cmd == "echo %OS%":
+		return procResult{Tail: "Windows_NT"}, nil
+	case cmd == "echo %PROCESSOR_ARCHITECTURE%":
+		return procResult{Tail: "AMD64"}, nil
+	case cmd == "echo %USERPROFILE%":
+		return procResult{Tail: `C:\Users\u`}, nil
+	case cmd == "where appctl":
+		if h.winWhere == "" {
+			return procResult{Tail: "INFO: Could not find files for the given pattern(s)."}, errors.New("exit status 1")
+		}
+		return procResult{Tail: h.winWhere}, nil
+	case strings.HasPrefix(cmd, "if exist "):
+		p := strings.TrimSuffix(strings.TrimPrefix(cmd, `if exist "`), `" echo YES`)
+		if h.winFiles[p] || (strings.HasSuffix(p, ".previous") && false) {
+			return procResult{Tail: "YES"}, nil
+		}
+		return procResult{}, nil
+	case strings.HasPrefix(cmd, "del "):
+		return procResult{}, nil
+	case strings.HasPrefix(cmd, "appctl-self-"):
+		body := h.scripts[cmd]
+		switch {
+		case strings.Contains(body, "STEP_FAILED=move-new-copy"):
+			t := scriptVar(body, "T")
+			if h.winFail != "" {
+				return procResult{Tail: "STEP_FAILED=" + h.winFail}, errors.New("exit status 3")
+			}
+			if h.winFiles[t] {
+				h.winFiles[t+".previous"] = true
+			}
+			h.winFiles[t] = true
+			h.hasInstall = true
+			return procResult{Tail: "VERSION=" + curVer() + "\nINSTALLED=" + t}, nil
+		case strings.Contains(body, "NO_PREVIOUS"):
+			t := scriptVar(body, "T")
+			if !h.winFiles[t+".previous"] {
+				return procResult{Tail: "NO_PREVIOUS"}, errors.New("exit status 3")
+			}
+			return procResult{Tail: "VERSION=appctl version previous"}, nil
+		default: // version probe
+			if h.winVersion == "" && !h.hasInstall {
+				return procResult{Tail: "is not recognized"}, errors.New("exit status 1")
+			}
+			return procResult{Tail: "VERSION=" + firstNonEmptyStr(h.winVersion, curVer())}, nil
+		}
+	}
+	return procResult{Tail: "'" + cmd + "' is not recognized"}, errors.New("exit status 1")
 }
 
 func hostByAlias(r map[string]any) map[string]map[string]any {
@@ -401,45 +480,99 @@ func TestFixPathScriptIsIdempotent(t *testing.T) {
 func TestSelfWindows(t *testing.T) {
 	newFixture(t)
 	ff, src := useFleet(t, map[string]*fakeHost{
-		"winhost": {kind: "windows", winWhere: "C:\\Users\\u\\.cargo\\bin\\appctl.exe\r\nC:\\Users\\u\\.local\\bin\\appctl.exe"},
-		"wingood": {kind: "windows", winWhere: `C:\Users\u\.local\bin\appctl.exe`},
-		"dead":    {kind: "dead"},
+		// installed by cargo under the profile: replace in place
+		"cargo": {kind: "windows", noise: true, winWhere: "C:\\Users\\u\\.cargo\\bin\\appctl.exe", winFiles: map[string]bool{`C:\Users\u\.cargo\bin\appctl.exe`: true}},
+		// nothing installed
+		"fresh": {kind: "windows", noise: true},
+		// a system-wide copy outside the profile shadows
+		"sys":  {kind: "windows", winWhere: "C:\\Windows\\System32\\appctl.exe"},
+		"dead": {kind: "dead", noise: true},
 	})
 	dist := t.TempDir()
-	env, code := runJSON(t, "self", "install", "--hosts", "winhost", "--src", src, "--out", dist)
-	h := hostByAlias(resultOf(t, env))["winhost"]
-	if code != 0 || h["status"] != "planned" || h["platform"] != "windows/amd64" || !strings.Contains(mustJSON(h["steps"]), "appctl.exe.previous") {
-		t.Fatalf("plan: %d %v", code, mustJSON(h))
-	}
-	env, code = runJSON(t, "self", "install", "--hosts", "winhost,wingood", "--src", src, "--out", dist, "--yes")
+	env, code := runJSON(t, "self", "install", "--hosts", "cargo,fresh,sys", "--src", src, "--out", dist)
 	hs := hostByAlias(resultOf(t, env))
-	if code != 0 || hs["winhost"]["status"] != "installed" || hs["wingood"]["status"] != "installed" {
-		t.Fatalf("install: %d %v", code, mustJSON(hs))
+	if code != 0 || hs["cargo"]["status"] != "planned" || hs["cargo"]["platform"] != "windows/amd64" {
+		t.Fatalf("plan: %d %v", code, mustJSON(hs))
+	}
+	if hs["cargo"]["path"] != `C:\Users\u\.cargo\bin\appctl.exe` || !strings.Contains(mustJSON(hs["cargo"]["steps"]), "replace in place") {
+		t.Fatalf("must replace the copy PATH finds: %v", mustJSON(hs["cargo"]))
+	}
+	if hs["fresh"]["path"] != `C:\Users\u\.local\bin\appctl.exe` || hs["sys"]["path"] != `C:\Users\u\.local\bin\appctl.exe` {
+		t.Fatalf("fallback target: %v %v", hs["fresh"]["path"], hs["sys"]["path"])
+	}
+	if len(ff.goOut) != 0 || len(ff.hosts["cargo"].scp) != 0 {
+		t.Fatal("the plan must not build or copy")
+	}
+	env, code = runJSON(t, "self", "install", "--hosts", "cargo,fresh,sys", "--src", src, "--out", dist, "--yes")
+	hs = hostByAlias(resultOf(t, env))
+	for _, h := range []string{"cargo", "fresh", "sys"} {
+		if code != 0 || hs[h]["status"] != "installed" {
+			t.Fatalf("install %s: %d %v", h, code, mustJSON(hs[h]))
+		}
 	}
 	if _, err := os.Stat(filepath.Join(dist, "appctl-windows-amd64.exe")); err != nil {
 		t.Fatalf("windows build missing: %v", err)
 	}
-	w := ff.hosts["winhost"]
-	all := strings.Join(w.cmds, "\n")
-	if len(w.scp) != 1 || !strings.HasSuffix(w.scp[0], ".local/bin/appctl.new.exe") ||
-		!strings.Contains(all, "copy /y appctl.exe appctl.exe.previous") || !strings.Contains(all, "appctl.exe --help") {
-		t.Fatalf("windows steps: scp=%v cmds=%s", w.scp, all)
+	c := ff.hosts["cargo"]
+	if len(c.scp) != 2 || !strings.HasSuffix(c.scp[0], ":appctl-self-new.exe") || !strings.HasSuffix(c.scp[1], ":appctl-self-install.cmd") {
+		t.Fatalf("scp: %v", c.scp)
 	}
-	if !strings.Contains(mustJSON(hs["winhost"]["warnings"]), ".cargo") || !strings.Contains(mustJSON(hs["winhost"]["human_actions"]), "SetEnvironmentVariable") {
-		t.Fatalf("cargo shadowing must warn with a human action: %v", mustJSON(hs["winhost"]))
+	body := c.scripts["appctl-self-install.cmd"]
+	if !strings.Contains(body, `set "T=C:\Users\u\.cargo\bin\appctl.exe"`) || !strings.Contains(body, `"%T%.previous"`) || !strings.Contains(body, "--help") {
+		t.Fatalf("install script: %s", body)
 	}
-	if hs["wingood"]["warnings"] != nil || hs["wingood"]["human_actions"] != nil {
-		t.Fatalf("clean windows host must not warn: %v", mustJSON(hs["wingood"]))
+	if !strings.Contains(body, "\r\n") {
+		t.Fatal("scripts must use CRLF line endings")
 	}
-	// rollback swaps the previous copy back
-	env, code = runJSON(t, "self", "rollback", "--host", "winhost", "--yes")
-	if code != 0 || hostByAlias(resultOf(t, env))["winhost"]["status"] != "rolled-back" || !strings.Contains(strings.Join(w.cmds, "\n"), "move /y appctl.exe.previous appctl.exe") {
-		t.Fatalf("windows rollback: %d %v", code, env["error"])
+	// no wrapper, no quoted first character, anywhere
+	for h, fh := range ff.hosts {
+		for _, cmd := range fh.cmds {
+			if strings.HasPrefix(cmd, "cmd /c") || strings.HasPrefix(cmd, `"`) {
+				t.Fatalf("%s: forbidden command shape %q", h, cmd)
+			}
+		}
 	}
-	// unreachable is still unreachable, and not mistaken for Windows
+	if hs["cargo"]["warnings"] != nil {
+		t.Fatalf("in-place replace needs no PATH warning: %v", mustJSON(hs["cargo"]))
+	}
+	if !strings.Contains(mustJSON(hs["fresh"]["human_actions"]), "SetEnvironmentVariable") || !strings.Contains(mustJSON(hs["fresh"]["warnings"]), "not on the PATH") {
+		t.Fatalf("fresh host needs the PATH human action: %v", mustJSON(hs["fresh"]))
+	}
+	if !strings.Contains(mustJSON(hs["sys"]["warnings"]), `System32\\appctl.exe`) || !strings.Contains(mustJSON(hs["sys"]["human_actions"]), "SetEnvironmentVariable") {
+		t.Fatalf("shadow outside the profile: %v", mustJSON(hs["sys"]))
+	}
+	if strings.Contains(mustJSON(env), "post-quantum") {
+		t.Fatalf("ssh banner leaked into the envelope: %s", mustJSON(env))
+	}
+	// rollback swaps in place; the .previous file exists because a copy was there
+	env, code = runJSON(t, "self", "rollback", "--host", "cargo", "--yes")
+	if code != 0 || hostByAlias(resultOf(t, env))["cargo"]["status"] != "rolled-back" || !strings.Contains(c.scripts["appctl-self-rollback.cmd"], `move /y "%T%.previous" "%T%"`) {
+		t.Fatalf("windows rollback: %d %v", code, mustJSON(env["error"]))
+	}
+	env, code = runJSON(t, "self", "rollback", "--host", "sys", "--yes")
+	if code == 0 {
+		t.Fatalf("sys had no previous copy at its own path but .local was installed: %d", code)
+	}
+	// unreachable stays unreachable; banner noise is not part of the detail
 	env, code = runJSON(t, "self", "install", "--hosts", "dead", "--src", src, "--out", dist, "--yes")
-	if code == 0 || !strings.Contains(mustJSON(env), "unreachable") {
-		t.Fatalf("dead host: %d %v", code, mustJSON(env["result"]))
+	d := mustJSON(env)
+	if code == 0 || !strings.Contains(d, "unreachable") || strings.Contains(d, "post-quantum") || strings.Contains(d, "store now") {
+		t.Fatalf("dead host: %d %s", code, d)
+	}
+}
+
+func TestCleanSSHNoiseAndExitStatus(t *testing.T) {
+	in := pqBanner + "Failed to create stream fd: Resource temporarily unavailable\nLinux x86_64"
+	if got := cleanSSH(in); got != "Linux x86_64" {
+		t.Fatalf("cleanSSH: %q", got)
+	}
+	// a POSIX host whose uname output is wrapped in the banner is still detected (exit status decides)
+	newFixture(t)
+	_, src := useFleet(t, map[string]*fakeHost{"nz": {kind: "linux", noise: true, verify: kvOut("/h", "/h/.local/bin/appctl", "-", "yes", curVer())}})
+	env, code := runJSON(t, "self", "install", "--hosts", "nz", "--src", src)
+	h := hostByAlias(resultOf(t, env))["nz"]
+	if code != 0 || h["platform"] != "linux/amd64" {
+		t.Fatalf("banner broke detection: %d %v", code, mustJSON(h))
 	}
 }
 
@@ -451,7 +584,7 @@ func TestSelfStatus(t *testing.T) {
 	shadow := kvOut("/home/u", "/usr/local/bin/appctl", "-", "no", curVer())
 	_, src := useFleet(t, map[string]*fakeHost{
 		"cur": {kind: "linux", verify: cur}, "old": {kind: "linux", verify: old}, "none": {kind: "linux", verify: none},
-		"shad": {kind: "linux", verify: shadow}, "dead": {kind: "dead"}, "win": {kind: "windows", winWhere: `C:\Users\u\.local\bin\appctl.exe`, winVersion: "appctl version dev commit 2222222222222222222222222222222222222222"},
+		"shad": {kind: "linux", verify: shadow}, "dead": {kind: "dead"}, "win": {kind: "windows", noise: true, winWhere: `C:\Users\u\.local\bin\appctl.exe`, winVersion: "appctl version dev commit 2222222222222222222222222222222222222222"},
 	})
 	env, code := runJSON(t, "self", "status", "--hosts", "cur,old,none,shad,dead,win", "--src", src)
 	r := resultOf(t, env)

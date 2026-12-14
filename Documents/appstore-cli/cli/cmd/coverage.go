@@ -82,7 +82,8 @@ var coverageMatrix = []covRow{
 	c("BOTH", "Find Go and the source checkout on a minimal-PATH ssh host; show go build stderr", "appctl self install --src", "TestSelfPrerequisites"),
 	c("BOTH", "Verify plain appctl resolves to the new build on the login-shell PATH; report shadowing", "appctl self install", "TestSelfPathVerification"),
 	c("BOTH", "Put ~/.local/bin first in ~/.zshenv, ~/.profile, ~/.bash_profile (backups, idempotent)", "appctl self install --fix-path", "TestSelfPathVerification"),
-	c("BOTH", "Windows host install with previous-copy rollback (appctl.exe)", "appctl self rollback", "TestSelfWindows"),
+	c("BOTH", "Windows host install replacing the copy PATH finds (or .local\\bin), previous-copy rollback, via a shipped .cmd script", "appctl self rollback", "TestSelfWindows"),
+	c("BOTH", "ssh banner noise (post-quantum warning, stream fd) never fails or pollutes a result", "appctl self status --hosts", "TestCleanSSHNoiseAndExitStatus"),
 	c("BOTH", "Which hosts run which build, and which are behind main", "appctl self status --hosts", "TestSelfStatus"),
 	c("BOTH", "Long builds exceed tool timeouts: tracked background jobs, never pkill", "appctl jobs cancel", "TestJobs"),
 	c("BOTH", "Run a build/sign/release detached and collect it later", "appctl release run --detach", "TestJobs"),
@@ -148,6 +149,7 @@ var frictions = []friction{
 	{15, "After install plain appctl still ran an old /usr/local/bin copy; bash login shells skipped ~/.profile", "self install checks bash -lc and zsh -c command -v appctl, reports shadowing with the exact fix (sudo steps as human_action), --fix-path edits ~/.zshenv, ~/.profile and ~/.bash_profile idempotently with backups", "appctl self install --fix-path", "TestSelfPathVerification"},
 	{16, "Windows hosts were reported 'unreachable: ssh exited with status 1'", "detectPlatform falls back to cmd /c ver; Windows gets appctl.exe in %USERPROFILE%\\.local\\bin with appctl.exe.previous; other OSes are unsupported_os with manual steps; real unreachability is still HOST_UNREACHABLE", "appctl self install", "TestSelfWindows"},
 	{17, "A rollout could not be verified in one call", "self status --hosts all prints installed build id (version + commit), path, login-shell resolution and which hosts are behind the current commit, with the rollout command", "appctl self status --hosts all", "TestSelfStatus"},
+	{18, "Windows hosts reported unreachable: 'cmd /c ver' left a stray quote ('ver\"' is not recognized); ssh printed a post-quantum banner with exit 0", "Windows is detected with the plain default-shell commands (ver, echo %OS%), never a cmd /c wrapper; quoting-heavy steps are generated .cmd scripts that are scp'd and run; exit status decides failure and known ssh banner lines are stripped from details; install replaces the copy `where appctl` finds under the profile, else %USERPROFILE%\\.local\\bin with a human_action for the shadowing copy", "appctl self status --hosts", "TestSelfWindows"},
 }
 
 func frictionsMarkdown() string {
