@@ -10,24 +10,24 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
+	"sync"
+
+	"github.com/dallaslabs/appctl/core/store"
 )
 
-// GetDownloadStats fetches "App Downloads Standard" analytics data for an app.
-// Returns raw CSV rows from the most recent available instance.
-func (c *Client) GetDownloadStats(appID string) ([][]string, error) {
-	return c.getAnalyticsReportRows(appID, "App Downloads Standard")
-}
+// Apple analytics report names used by the install statistics.
+const (
+	ReportAppDownloads         = "App Downloads Standard"
+	ReportInstallationDeletion = "App Store Installation and Deletion Standard"
+)
 
-// GetInstallDeletionStats fetches "App Store Installation and Deletion Standard"
-// analytics data for an app and returns raw CSV rows.
-func (c *Client) GetInstallDeletionStats(appID string) ([][]string, error) {
-	return c.getAnalyticsReportRows(appID, "App Store Installation and Deletion Standard")
-}
-
-func (c *Client) getAnalyticsReportRows(appID, reportName string) ([][]string, error) {
-	// Read path: NEVER creates a report request. Creating one is the separate, --yes-gated setup
-	// (CreateOngoingAnalyticsRequest, appctl reports apple analytics-setup).
+// AnalyticsDailyInstances downloads the DAILY instances of the app's named analytics report whose processing date is
+// in [from, to] (YYYY-MM-DD, inclusive; "" leaves that end open), newest first, at most limit (0 = no cap). A report
+// with no instance in the window returns no instances and no error: that is no data, the caller says so. The read path
+// never creates a report request (that is the --yes-gated appctl reports apple analytics-setup).
+func (c *Client) AnalyticsDailyInstances(appID, reportName, from, to string, limit int) ([]store.ReportInstance, error) {
 	requestID, err := c.findAppScopedAnalyticsRequest(appID)
 	if err != nil {
 		return nil, fmt.Errorf("find analytics request: %w", err)
@@ -35,48 +35,51 @@ func (c *Client) getAnalyticsReportRows(appID, reportName string) ([][]string, e
 	if requestID == "" {
 		return nil, ErrNoAnalyticsRequest
 	}
-
 	reportID, err := c.findAnalyticsReportID(requestID, reportName)
 	if err != nil {
 		return nil, fmt.Errorf("find analytics report %q: %w", reportName, err)
 	}
-
-	instanceID, err := c.latestAnalyticsInstanceID(reportID)
+	all, err := c.ListAnalyticsInstances(reportID, "DAILY")
 	if err != nil {
-		return nil, fmt.Errorf("find latest analytics instance: %w", err)
+		return nil, fmt.Errorf("list analytics instances of %q: %w", reportName, err)
+	}
+	picked := make([]AnalyticsInstance, 0, len(all))
+	for _, in := range all {
+		if (from != "" && in.ProcessingDate < from) || (to != "" && in.ProcessingDate > to) {
+			continue
+		}
+		picked = append(picked, in)
+	}
+	sort.SliceStable(picked, func(i, j int) bool { return picked[i].ProcessingDate > picked[j].ProcessingDate })
+	if limit > 0 && len(picked) > limit {
+		picked = picked[:limit]
 	}
 
-	segmentURLs, err := c.analyticsSegmentURLs(instanceID)
-	if err != nil {
-		return nil, fmt.Errorf("list analytics segments: %w", err)
+	out := make([]store.ReportInstance, len(picked))
+	errs := make([]error, len(picked))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+	for i, in := range picked {
+		wg.Add(1)
+		go func(i int, in AnalyticsInstance) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			rows, err := c.DownloadAnalyticsInstance(in.ID)
+			if err != nil {
+				errs[i] = fmt.Errorf("download %q instance of %s: %w", reportName, in.ProcessingDate, err)
+				return
+			}
+			out[i] = store.ReportInstance{ProcessingDate: in.ProcessingDate, Rows: rows}
+		}(i, in)
 	}
-	if len(segmentURLs) == 0 {
-		return nil, fmt.Errorf("no analytics segments available for %q", reportName)
-	}
-
-	var allRows [][]string
-	var header []string
-	for _, segmentURL := range segmentURLs {
-		rows, err := c.downloadAnalyticsSegment(segmentURL)
+	wg.Wait()
+	for _, err := range errs {
 		if err != nil {
-			return nil, fmt.Errorf("download analytics segment: %w", err)
-		}
-		for _, row := range rows {
-			if len(row) == 0 {
-				continue
-			}
-			if header == nil {
-				header = row
-				allRows = append(allRows, row)
-				continue
-			}
-			if csvRowsEqual(row, header) {
-				continue
-			}
-			allRows = append(allRows, row)
+			return nil, err
 		}
 	}
-	return allRows, nil
+	return out, nil
 }
 
 // ErrNoAnalyticsRequest means the app has no ONGOING analytics report request yet; the owner approves creating it.
@@ -176,20 +179,6 @@ func (c *Client) findAnalyticsReportID(requestID, reportName string) (string, er
 	return "", fmt.Errorf("report not found")
 }
 
-func (c *Client) latestAnalyticsInstanceID(reportID string) (string, error) {
-	query := url.Values{}
-	query.Set("limit", "1")
-
-	var payload map[string]any
-	if err := c.getJSON(fmt.Sprintf("/v1/analyticsReports/%s/instances", url.PathEscape(reportID)), query, &payload); err != nil {
-		return "", err
-	}
-	if items := dataItems(payload); len(items) > 0 {
-		return str(items[0], "id"), nil
-	}
-	return "", fmt.Errorf("no analytics instances found")
-}
-
 func (c *Client) analyticsSegmentURLs(instanceID string) ([]string, error) {
 	var payload map[string]any
 	if err := c.getJSON(fmt.Sprintf("/v1/analyticsReportInstances/%s/segments", url.PathEscape(instanceID)), nil, &payload); err != nil {
@@ -225,7 +214,25 @@ func (c *Client) downloadAnalyticsSegment(segmentURL string) ([][]string, error)
 		reader = gz
 	}
 
-	csvReader := csv.NewReader(reader)
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, fmt.Errorf("read analytics segment: %w", err)
+	}
+	return parseAnalyticsSegment(data)
+}
+
+// parseAnalyticsSegment reads a segment. Apple delivers analytics reports tab-separated; a comma-separated segment is
+// still read as CSV. Without this the whole tab-separated line was one column, so no date or count was ever found.
+func parseAnalyticsSegment(data []byte) ([][]string, error) {
+	firstLine := data
+	if i := bytes.IndexByte(data, '\n'); i >= 0 {
+		firstLine = data[:i]
+	}
+	csvReader := csv.NewReader(bytes.NewReader(data))
+	if bytes.IndexByte(firstLine, '\t') >= 0 {
+		csvReader.Comma = '\t'
+		csvReader.LazyQuotes = true
+	}
 	csvReader.FieldsPerRecord = -1
 	records, err := csvReader.ReadAll()
 	if err != nil {

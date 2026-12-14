@@ -101,25 +101,28 @@ type SalesReport struct {
 	Currency    string  `json:"currency,omitempty"`
 }
 
+// InstallStat is one day (and optional dimension value) of install statistics. A metric the source does not
+// report for that day is nil (JSON null), never 0: a 0 is a real zero the store reported.
 type InstallStat struct {
 	Source        string `json:"source"`
 	Date          string `json:"date"`
 	App           string `json:"app"`
-	Installs      int64  `json:"installs"`
-	Uninstalls    int64  `json:"uninstalls"`
-	ActiveDevices int64  `json:"activeDevices"`
+	Installs      *int64 `json:"installs"`
+	Uninstalls    *int64 `json:"uninstalls"`
+	ActiveDevices *int64 `json:"activeDevices"`
 	Dimension     string `json:"dimension"`
 	DimValue      string `json:"dimValue"`
 }
 
+// CrashStat is one day of crash statistics; a metric the report does not carry is nil (JSON null), never 0.
 type CrashStat struct {
-	Source    string  `json:"source"`
-	Date      string  `json:"date"`
-	App       string  `json:"app"`
-	CrashRate float64 `json:"crashRate"`
-	Crashes   int64   `json:"crashes"`
-	Dimension string  `json:"dimension"`
-	DimValue  string  `json:"dimValue"`
+	Source    string   `json:"source"`
+	Date      string   `json:"date"`
+	App       string   `json:"app"`
+	CrashRate *float64 `json:"crashRate"`
+	Crashes   *int64   `json:"crashes"`
+	Dimension string   `json:"dimension"`
+	DimValue  string   `json:"dimValue"`
 }
 
 type AppUser struct {

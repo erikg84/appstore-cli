@@ -3,10 +3,12 @@ package cmd
 import (
 	"fmt"
 	"net/url"
-	"os"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/dallaslabs/appctl/core/apperr"
+	"github.com/dallaslabs/appctl/core/asc"
 	"github.com/dallaslabs/appctl/core/config"
 	"github.com/dallaslabs/appctl/core/store"
 	"github.com/spf13/cobra"
@@ -20,10 +22,22 @@ func newInstallsCmd() *cobra.Command {
 		Use:   "installs <app> [YYYYMM]",
 		Short: "Show install and download stats for an app",
 		Long: `Fetch install/download statistics from App Store Connect analytics and
-Google Play install reports.
+Google Play install reports, one row per store and day.
 
-Use --store to target iOS, Android, or both. Android supports install report
-breakdowns such as country, device, and OS version.`,
+iOS reads the DAILY instances of Apple's "App Downloads Standard" and "App Store
+Installation and Deletion Standard" analytics reports (tab-separated): installs
+are first-time downloads plus redownloads, uninstalls are Delete events, and a
+day Apple restates is taken from the newest instance only. Apple has no active
+device figure, so activeDevices is null for iOS. Android reads the Play install
+report CSV from the bulk-reports bucket.
+
+A metric a store does not report for a day is null ("-" in the table), never 0;
+a store that answers with no rows adds IOS_INSTALLS_NO_DATA or
+ANDROID_INSTALLS_NO_DATA instead of a row of zeros. With --store both a store
+that fails while the other answers makes the run partial (exit 7).
+
+Breakdowns: Android has country, device, os_version, app_version, language and
+carrier; iOS has country, device, os_version and app_version.`,
 		Example: `  appctl installs venus
   appctl installs venus 202512 --store android
   appctl installs venus 202512 --store android --breakdown country
@@ -80,13 +94,13 @@ breakdowns such as country, device, and OS version.`,
 					fmt.Printf("%-8s %-12s %-16s %-10s %-12s %-14s %-12s %s\n", "STORE", "DATE", "APP", "INSTALLS", "UNINSTALLS", "ACTIVE", "DIMENSION", "VALUE")
 				}
 				for _, stat := range stats {
-					fmt.Printf("%-8s %-12s %-16s %-10d %-12d %-14d %-12s %s\n",
+					fmt.Printf("%-8s %-12s %-16s %-10s %-12s %-14s %-12s %s\n",
 						stat.Source,
 						trim(stat.Date, 12),
 						trim(stat.App, 16),
-						stat.Installs,
-						stat.Uninstalls,
-						stat.ActiveDevices,
+						fmtCount(stat.Installs),
+						fmtCount(stat.Uninstalls),
+						fmtCount(stat.ActiveDevices),
 						trim(stat.Dimension, 12),
 						trim(stat.DimValue, 24),
 					)
@@ -100,72 +114,112 @@ breakdowns such as country, device, and OS version.`,
 	return cmd
 }
 
+// loadInstallStats reads the requested stores. With --store both a store that fails while the other answers is a
+// partial result (exit 7, the failure in warnings[]); a store that answers with no rows is IOS_INSTALLS_NO_DATA /
+// ANDROID_INSTALLS_NO_DATA, never a row of zeros.
 func loadInstallStats(app config.App, alias, storeName, yearMonth, breakdown string) ([]store.InstallStat, error) {
-	var stats []store.InstallStat
+	stats := []store.InstallStat{}
+	both := storeName == "both"
 
 	if wantsIOS(storeName) {
-		iosStats, err := loadIOSInstallStats(app.ASCAppID, alias, yearMonth, breakdown)
-		if err != nil {
-			if storeName == "both" && app.PlayPackage != "" {
-				fmt.Fprintf(os.Stderr, "warning: %v\n", err)
-			} else {
-				return nil, err
+		if strings.TrimSpace(app.ASCAppID) == "" {
+			if !both {
+				return nil, apperr.Newf(apperr.CodeNoASCID, "app %q has no App Store Connect id", alias)
 			}
+		} else if !store.AppleInstallBreakdownSupported(breakdown) {
+			if !both {
+				return nil, apperr.Usage("Apple analytics has no %q breakdown for installs (it has overview, country, device, os_version, app_version)", breakdown)
+			}
+			warn("IOS_INSTALLS_NO_DATA", fmt.Sprintf("Apple analytics has no %q breakdown for installs: no iOS rows (overview, country, device, os_version and app_version exist)", breakdown))
 		} else {
-			stats = append(stats, iosStats...)
+			iosStats, err := loadIOSInstallStats(app.ASCAppID, alias, yearMonth, breakdown)
+			switch {
+			case err != nil && !both:
+				return nil, analyticsErr(err)
+			case err != nil:
+				rowFailed(analyticsErr(err), "apple", alias)
+			default:
+				rowOK()
+				if len(iosStats) == 0 {
+					warn("IOS_INSTALLS_NO_DATA", "Apple analytics has no download or deletion rows for "+alias+" in "+installWindowText(yearMonth)+": no iOS rows are returned (unknown, not 0); new reports need up to 48 hours after the analytics request was created")
+				}
+				stats = append(stats, iosStats...)
+			}
 		}
 	}
 	if wantsAndroid(storeName) {
 		if app.PlayPackage == "" {
-			if storeName == "android" {
-				return nil, fmt.Errorf("app %q has no Google Play package", alias)
+			if !both {
+				return nil, apperr.Newf(apperr.CodeNoPlayPackage, "app %q has no Google Play package", alias)
 			}
 		} else {
-			client, err := playClient()
-			if err != nil {
-				return nil, err
-			}
-			rows, err := client.DownloadInstallStats(app.PlayPackage, yearMonth, breakdown)
-			if err != nil {
+			rows, err := loadAndroidInstallRows(app.PlayPackage, yearMonth, breakdown)
+			switch {
+			case err != nil && !both:
 				return nil, playReportsErr(err)
+			case err != nil:
+				rowFailed(playReportsErr(err), "google", alias)
+			default:
+				rowOK()
+				androidStats := store.ParseInstallStats(rows, "android", alias)
+				if len(androidStats) == 0 {
+					warn("ANDROID_INSTALLS_NO_DATA", "the Play install report for "+alias+" has no dated rows in "+installWindowText(yearMonth)+": no Android rows are returned (unknown, not 0)")
+				}
+				stats = append(stats, androidStats...)
 			}
-			stats = append(stats, store.ParseInstallStats(rows, "android", alias)...)
 		}
 	}
 	return stats, nil
 }
 
+func loadAndroidInstallRows(pkg, yearMonth, breakdown string) ([][]string, error) {
+	client, err := playClient()
+	if err != nil {
+		return nil, err
+	}
+	return client.DownloadInstallStats(pkg, yearMonth, breakdown)
+}
+
+func installWindowText(yearMonth string) string {
+	if strings.TrimSpace(yearMonth) == "" {
+		return "the latest period"
+	}
+	return yearMonth
+}
+
+// loadIOSInstallStats reads the DAILY instances of Apple's download and installation/deletion analytics reports in
+// the month's window (store.AppleInstallWindow) and aggregates them per day (store.ParseAppleInstallStats). The
+// deletion report is optional: when it cannot be read, uninstalls are null.
 func loadIOSInstallStats(appID, appName, yearMonth, breakdown string) ([]store.InstallStat, error) {
-	if strings.TrimSpace(appID) == "" {
-		return nil, fmt.Errorf("app %q has no App Store Connect ID", appName)
-	}
-	analyticsClient := ascAnalyticsClient()
-	downloadRows, err := analyticsClient.GetDownloadStats(appID)
+	from, to := store.AppleInstallWindow(yearMonth, time.Now())
+	c := newAnalyticsClient()
+	downloads, err := c.AnalyticsDailyInstances(appID, asc.ReportAppDownloads, from, to, appleInstallInstanceCap)
 	if err != nil {
-		downloadRows, err = newASCClient().GetDownloadStats(appID)
-		if err != nil {
-			return nil, analyticsErr(fmt.Errorf("ios download stats unavailable: %w", err))
-		}
+		return nil, fmt.Errorf("ios download stats unavailable: %w", err)
 	}
-	downloadStats := store.ParseInstallStats(downloadRows, "ios", appName)
-
-	deletionRows, err := analyticsClient.GetInstallDeletionStats(appID)
+	deletions, err := c.AnalyticsDailyInstances(appID, asc.ReportInstallationDeletion, from, to, appleInstallInstanceCap)
 	if err != nil {
-		deletionRows, err = newASCClient().GetInstallDeletionStats(appID)
+		warn("IOS_UNINSTALLS_UNAVAILABLE", "the Apple installation and deletion report could not be read ("+oneLine(err.Error(), 160)+"): iOS uninstalls are null")
+		deletions = nil
 	}
-	if err == nil {
-		downloadStats = store.MergeInstallStats(downloadStats, store.ParseInstallStats(deletionRows, "ios", appName))
-	}
+	stats := store.ParseAppleInstallStats(downloads, deletions, appName, breakdown)
+	return store.FilterInstallStatsMonth(stats, yearMonth), nil
+}
 
-	downloadStats = store.FilterInstallStatsMonth(downloadStats, yearMonth)
-	if strings.TrimSpace(breakdown) != "" && breakdown != "overview" {
-		filtered := make([]store.InstallStat, 0, len(downloadStats))
-		for _, stat := range downloadStats {
-			if stat.Dimension == breakdown {
-				filtered = append(filtered, stat)
-			}
-		}
-		downloadStats = filtered
+// appleInstallInstanceCap bounds the DAILY instances read per report (a month plus its restatement days).
+const appleInstallInstanceCap = 40
+
+// fmtCount prints a nullable count; "-" is unknown (null), 0 is a real zero.
+func fmtCount(n *int64) string {
+	if n == nil {
+		return "-"
 	}
-	return downloadStats, nil
+	return fmt.Sprint(*n)
+}
+
+func fmtRate(f *float64) string {
+	if f == nil {
+		return "-"
+	}
+	return fmt.Sprintf("%.4f", *f)
 }

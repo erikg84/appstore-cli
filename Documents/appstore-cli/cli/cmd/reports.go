@@ -240,13 +240,16 @@ Output is tab-separated CSV rows (header row first).`,
 					return die(playReportsErr(err))
 				}
 				stats = store.ParseInstallStats(rows, "android", args[0])
+				if len(stats) == 0 {
+					warn("ANDROID_INSTALLS_NO_DATA", "the Play install report has no dated rows: no rows are returned (unknown, not 0)")
+				}
 			}
 			return render(stats, func() {
 				if !noHeader {
 					fmt.Printf("%-12s %-16s %-10s %-12s %-14s %-12s %s\n", "DATE", "APP", "INSTALLS", "UNINSTALLS", "ACTIVE", "DIMENSION", "VALUE")
 				}
 				for _, stat := range stats {
-					fmt.Printf("%-12s %-16s %-10d %-12d %-14d %-12s %s\n", stat.Date, trim(stat.App, 16), stat.Installs, stat.Uninstalls, stat.ActiveDevices, trim(stat.Dimension, 12), trim(stat.DimValue, 24))
+					fmt.Printf("%-12s %-16s %-10s %-12s %-14s %-12s %s\n", stat.Date, trim(stat.App, 16), fmtCount(stat.Installs), fmtCount(stat.Uninstalls), fmtCount(stat.ActiveDevices), trim(stat.Dimension, 12), trim(stat.DimValue, 24))
 				}
 			})
 		},
@@ -289,13 +292,16 @@ Output is tab-separated CSV rows (header row first).`,
 					return die(playReportsErr(err))
 				}
 				stats = store.ParseCrashStats(rows, "android", args[0])
+				if len(stats) == 0 {
+					warn("ANDROID_CRASHES_NO_DATA", "the Play crash report has no dated rows: no rows are returned (unknown, not 0)")
+				}
 			}
 			return render(stats, func() {
 				if !noHeader {
 					fmt.Printf("%-12s %-16s %-10s %-10s %-12s %s\n", "DATE", "APP", "CRASHES", "RATE", "DIMENSION", "VALUE")
 				}
 				for _, stat := range stats {
-					fmt.Printf("%-12s %-16s %-10d %-10.4f %-12s %s\n", stat.Date, trim(stat.App, 16), stat.Crashes, stat.CrashRate, trim(stat.Dimension, 12), trim(stat.DimValue, 24))
+					fmt.Printf("%-12s %-16s %-10s %-10s %-12s %s\n", stat.Date, trim(stat.App, 16), fmtCount(stat.Crashes), fmtRate(stat.CrashRate), trim(stat.Dimension, 12), trim(stat.DimValue, 24))
 				}
 			})
 		},

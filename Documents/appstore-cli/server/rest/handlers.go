@@ -7,6 +7,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -160,7 +161,7 @@ func (h Handler) Installs(w http.ResponseWriter, r *http.Request) {
 		breakdown = "overview"
 	}
 
-	var stats []store.InstallStat
+	stats := []store.InstallStat{}
 	if wantsIOS(storeName) {
 		iosStats, err := loadAppInstallStats(app.ASCAppID, alias, month, breakdown)
 		if err != nil {
@@ -517,37 +518,30 @@ func appSummaries() []store.AppSummary {
 	return apps
 }
 
+// loadAppInstallStats mirrors appctl installs for iOS: DAILY instances of the download and installation/deletion
+// analytics reports, aggregated per day; missing metrics are null, never 0, and no data is no rows.
 func loadAppInstallStats(appID, appName, yearMonth, breakdown string) ([]store.InstallStat, error) {
 	if strings.TrimSpace(appID) == "" {
 		return nil, fmt.Errorf("app %q has no App Store Connect ID", appName)
 	}
-	analyticsClient := ascAnalyticsClient()
-	rows, err := analyticsClient.GetDownloadStats(appID)
+	if !store.AppleInstallBreakdownSupported(breakdown) {
+		return []store.InstallStat{}, nil
+	}
+	from, to := store.AppleInstallWindow(yearMonth, time.Now())
+	c := ascAnalyticsClient()
+	downloads, err := c.AnalyticsDailyInstances(appID, asc.ReportAppDownloads, from, to, 40)
 	if err != nil {
-		rows, err = ascClient().GetDownloadStats(appID)
+		c = ascClient()
+		downloads, err = c.AnalyticsDailyInstances(appID, asc.ReportAppDownloads, from, to, 40)
 		if err != nil {
 			return nil, fmt.Errorf("ios download stats unavailable: %w", err)
 		}
 	}
-	stats := store.ParseInstallStats(rows, "ios", appName)
-
-	deletionRows, err := analyticsClient.GetInstallDeletionStats(appID)
+	deletions, err := c.AnalyticsDailyInstances(appID, asc.ReportInstallationDeletion, from, to, 40)
 	if err != nil {
-		deletionRows, err = ascClient().GetInstallDeletionStats(appID)
+		log.Printf("installs: ios deletion report for %s: %v", appName, err)
+		deletions = nil
 	}
-	if err == nil {
-		stats = store.MergeInstallStats(stats, store.ParseInstallStats(deletionRows, "ios", appName))
-	}
-
-	stats = store.FilterInstallStatsMonth(stats, yearMonth)
-	if strings.TrimSpace(breakdown) != "" && breakdown != "overview" {
-		filtered := make([]store.InstallStat, 0, len(stats))
-		for _, stat := range stats {
-			if stat.Dimension == breakdown {
-				filtered = append(filtered, stat)
-			}
-		}
-		stats = filtered
-	}
-	return stats, nil
+	stats := store.ParseAppleInstallStats(downloads, deletions, appName, breakdown)
+	return store.FilterInstallStatsMonth(stats, yearMonth), nil
 }

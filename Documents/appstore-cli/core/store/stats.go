@@ -5,6 +5,18 @@ import (
 	"strings"
 )
 
+var (
+	installExact     = []string{"dailydeviceinstalls", "dailyuserinstalls", "installs", "appdownloads", "downloads", "totaldownloads", "firsttimedownloads"}
+	installContains  = []string{"downloads", "install"}
+	uninstallExact   = []string{"dailydeviceuninstalls", "dailyuseruninstalls", "uninstalls", "deletions", "deletion"}
+	uninstallContain = []string{"uninstall", "deletion", "delete"}
+	activeExact      = []string{"activedeviceinstalls", "activedevices", "activeinstalls", "devicesactive"}
+	activeContains   = []string{"activedevice", "activedevices", "active devices"}
+)
+
+// ParseInstallStats parses a Play-style install report (one row per day, metric columns by name). A row without a
+// date is not a daily stat and is dropped; a metric column the report does not have, or an empty cell, is nil,
+// never a fabricated 0.
 func ParseInstallStats(rows [][]string, source, app string) []InstallStat {
 	if len(rows) == 0 {
 		return nil
@@ -13,19 +25,26 @@ func ParseInstallStats(rows [][]string, source, app string) []InstallStat {
 	headers := rows[0]
 	normalized := normalizeHeaders(headers)
 	dimIndex, dimension := detectDimension(headers, normalized)
+	installCol := metricColumn(normalized, installExact, installContains, "uninstall", "active", "upgrade", "update", "total")
+	uninstallCol := metricColumn(normalized, uninstallExact, uninstallContain, "active", "total")
+	activeCol := metricColumn(normalized, activeExact, activeContains)
 
 	stats := make([]InstallStat, 0, max(0, len(rows)-1))
 	for _, row := range rows[1:] {
 		if rowEmpty(row) {
 			continue
 		}
+		date := csvValue(row, normalized, "date", "processingdate")
+		if date == "" {
+			continue
+		}
 		stat := InstallStat{
 			Source:        source,
-			Date:          csvValue(row, normalized, "date", "processingdate"),
+			Date:          date,
 			App:           firstValue(app, csvValue(row, normalized, "app", "appname", "packagename", "package", "bundleid")),
-			Installs:      parseInt64Value(metricValue(row, normalized, []string{"dailydeviceinstalls", "dailyuserinstalls", "installs", "appdownloads", "downloads", "totaldownloads", "firsttimedownloads"}, []string{"downloads", "install"})),
-			Uninstalls:    parseInt64Value(metricValue(row, normalized, []string{"dailydeviceuninstalls", "dailyuseruninstalls", "uninstalls", "deletions", "deletion"}, []string{"uninstall", "deletion", "delete"})),
-			ActiveDevices: parseInt64Value(metricValue(row, normalized, []string{"activedeviceinstalls", "activedevices", "activeinstalls", "devicesactive"}, []string{"activedevice", "activedevices", "active devices"})),
+			Installs:      int64At(row, installCol),
+			Uninstalls:    int64At(row, uninstallCol),
+			ActiveDevices: int64At(row, activeCol),
 			Dimension:     dimension,
 		}
 		if dimIndex >= 0 && dimIndex < len(row) {
@@ -39,6 +58,8 @@ func ParseInstallStats(rows [][]string, source, app string) []InstallStat {
 	return stats
 }
 
+// ParseCrashStats parses a Play crash report; the Play overview CSV has daily crashes and ANRs but no crash rate, so a
+// missing rate is nil, not 0.
 func ParseCrashStats(rows [][]string, source, app string) []CrashStat {
 	if len(rows) == 0 {
 		return nil
@@ -47,18 +68,24 @@ func ParseCrashStats(rows [][]string, source, app string) []CrashStat {
 	headers := rows[0]
 	normalized := normalizeHeaders(headers)
 	dimIndex, dimension := detectDimension(headers, normalized)
+	rateCol := metricColumn(normalized, []string{"crashrate", "dailycrashrate"}, []string{"crashrate"})
+	crashCol := metricColumn(normalized, []string{"dailycrashes", "crashes"}, []string{"crashes", "crash"}, "rate", "free")
 
 	stats := make([]CrashStat, 0, max(0, len(rows)-1))
 	for _, row := range rows[1:] {
 		if rowEmpty(row) {
 			continue
 		}
+		date := csvValue(row, normalized, "date", "processingdate")
+		if date == "" {
+			continue
+		}
 		stat := CrashStat{
 			Source:    source,
-			Date:      csvValue(row, normalized, "date", "processingdate"),
+			Date:      date,
 			App:       firstValue(app, csvValue(row, normalized, "app", "appname", "packagename", "package", "bundleid")),
-			CrashRate: parseFloatValue(metricValue(row, normalized, []string{"crashrate", "dailycrashrate"}, []string{"crashrate", "crash rate"})),
-			Crashes:   parseInt64Value(metricValue(row, normalized, []string{"dailycrashes", "crashes"}, []string{"crashes", "crash"})),
+			CrashRate: floatAt(row, rateCol),
+			Crashes:   int64At(row, crashCol),
 			Dimension: dimension,
 		}
 		if dimIndex >= 0 && dimIndex < len(row) {
@@ -72,6 +99,8 @@ func ParseCrashStats(rows [][]string, source, app string) []CrashStat {
 	return stats
 }
 
+// MergeInstallStats joins stats with the same source, date, app and dimension value; a metric one group reports
+// fills a nil in another (a reported value, 0 included, is never overwritten by a missing one).
 func MergeInstallStats(groups ...[]InstallStat) []InstallStat {
 	merged := make([]InstallStat, 0)
 	index := map[string]int{}
@@ -81,13 +110,13 @@ func MergeInstallStats(groups ...[]InstallStat) []InstallStat {
 			key := strings.Join([]string{stat.Source, stat.Date, stat.App, stat.Dimension, stat.DimValue}, "\x1f")
 			if i, ok := index[key]; ok {
 				current := merged[i]
-				if stat.Installs != 0 {
+				if current.Installs == nil {
 					current.Installs = stat.Installs
 				}
-				if stat.Uninstalls != 0 {
+				if current.Uninstalls == nil {
 					current.Uninstalls = stat.Uninstalls
 				}
-				if stat.ActiveDevices != 0 {
+				if current.ActiveDevices == nil {
 					current.ActiveDevices = stat.ActiveDevices
 				}
 				merged[i] = current
@@ -182,21 +211,70 @@ func csvValue(row []string, normalized map[string]int, names ...string) string {
 	return ""
 }
 
-func metricValue(row []string, normalized map[string]int, exact []string, contains []string) string {
-	if value := csvValue(row, normalized, exact...); value != "" {
-		return value
+// metricColumn finds a metric column: an exact header first, then the first header (in column order) that contains
+// one of the parts and none of the excluded words. -1 means the report does not carry the metric.
+func metricColumn(normalized map[string]int, exact []string, contains []string, exclude ...string) int {
+	for _, name := range exact {
+		if i, ok := normalized[normalizeKey(name)]; ok {
+			return i
+		}
 	}
+	best := -1
 	for key, i := range normalized {
-		if i >= len(row) {
+		if excluded(key, exclude) {
 			continue
 		}
 		for _, part := range contains {
-			if strings.Contains(key, normalizeKey(part)) {
-				return strings.TrimSpace(row[i])
+			if strings.Contains(key, normalizeKey(part)) && (best < 0 || i < best) {
+				best = i
 			}
 		}
 	}
-	return ""
+	return best
+}
+
+func excluded(key string, words []string) bool {
+	for _, w := range words {
+		if strings.Contains(key, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// int64At is the integer in column i, or nil when the column is absent, the cell is empty or not a number.
+func int64At(row []string, i int) *int64 {
+	if i < 0 || i >= len(row) {
+		return nil
+	}
+	value := strings.TrimSpace(strings.ReplaceAll(row[i], ",", ""))
+	if value == "" {
+		return nil
+	}
+	n, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		f, ferr := strconv.ParseFloat(value, 64)
+		if ferr != nil {
+			return nil
+		}
+		n = int64(f)
+	}
+	return &n
+}
+
+func floatAt(row []string, i int) *float64 {
+	if i < 0 || i >= len(row) {
+		return nil
+	}
+	value := strings.TrimSpace(strings.TrimSuffix(strings.ReplaceAll(row[i], ",", ""), "%"))
+	if value == "" {
+		return nil
+	}
+	n, err := strconv.ParseFloat(value, 64)
+	if err != nil {
+		return nil
+	}
+	return &n
 }
 
 func normalizeKey(value string) string {
@@ -224,24 +302,6 @@ func rowEmpty(row []string) bool {
 
 func matchesYearMonth(date, yearMonth string) bool {
 	return strings.HasPrefix(strings.ReplaceAll(strings.TrimSpace(date), "-", ""), strings.TrimSpace(yearMonth))
-}
-
-func parseInt64Value(value string) int64 {
-	value = strings.TrimSpace(strings.ReplaceAll(value, ",", ""))
-	if value == "" {
-		return 0
-	}
-	n, _ := strconv.ParseInt(value, 10, 64)
-	return n
-}
-
-func parseFloatValue(value string) float64 {
-	value = strings.TrimSpace(strings.ReplaceAll(value, ",", ""))
-	if value == "" {
-		return 0
-	}
-	n, _ := strconv.ParseFloat(value, 64)
-	return n
 }
 
 func firstValue(values ...string) string {
