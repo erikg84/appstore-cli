@@ -106,11 +106,18 @@ func (d *diagnoser) keyFile(path, env string, isPlay bool) diagnoseCheck {
 		return failCheck(env+" is not a regular file", apperr.CodeMissingCredentials, "the credential path is a directory or special file", "Point "+env+" at the key file itself.", ev)
 	}
 	mode := st.Mode().Perm()
-	ev["mode"] = fmt.Sprintf("%04o", mode)
-	ev["world_readable"], ev["group_readable"] = mode&0o004 != 0, mode&0o040 != 0
+	win := keyFileOS == "windows"
+	if !win {
+		ev["mode"] = fmt.Sprintf("%04o", mode)
+		ev["world_readable"], ev["group_readable"] = mode&0o004 != 0, mode&0o040 != 0
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return failCheck(env+" is not readable by this user", apperr.CodeMissingCredentials, "the key file exists but this OS user cannot read it", "chmod 600 the file and make sure it belongs to the user running appctl.", ev)
+		fix := "chmod 600 the file and make sure it belongs to the user running appctl."
+		if win {
+			fix = "Give the user running appctl read access to the file (icacls), keeping other users out."
+		}
+		return failCheck(env+" is not readable by this user", apperr.CodeMissingCredentials, "the key file exists but this OS user cannot read it", fix, ev)
 	}
 	// Report only structure, never contents.
 	if isPlay {
@@ -130,6 +137,23 @@ func (d *diagnoser) keyFile(path, env string, isPlay bool) diagnoseCheck {
 		if ev["looks_like_p8"] == false {
 			return failCheck("ASC_KEY_FILE does not look like a .p8 private key", apperr.CodeMissingCredentials, "the App Store Connect key file is not a PEM private key", "Use the AuthKey_<id>.p8 downloaded from App Store Connect > Users and Access > Integrations.", ev)
 		}
+	}
+	if win {
+		// Go's mode bits are synthetic on Windows (0666 for any writable file): judge the ACL instead.
+		p := windowsKeyPrivacy(path)
+		ev["privacy_method"] = "windows_acl"
+		switch {
+		case !p.Known:
+			ev["private"] = "unknown"
+			return okCheck(env+" exists, structure ok; privacy not verified ("+p.Note+")", ev)
+		case !p.Private:
+			ev["private"], ev["other_readers"] = false, p.Readers
+			return warnCheck(fmt.Sprintf("%s is readable by other accounts (%s)", env, strings.Join(p.Readers, ", ")),
+				"a store credential key file's ACL lets accounts other than its owner, SYSTEM and Administrators read it",
+				`icacls "`+path+`" /inheritance:r /grant:r "%USERNAME%:F"`, ev)
+		}
+		ev["private"] = true
+		return okCheck(env+" exists, ACL private (owner/SYSTEM/Administrators only), structure ok", ev)
 	}
 	if mode&0o004 != 0 || mode&0o040 != 0 {
 		who := "group"

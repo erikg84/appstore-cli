@@ -748,8 +748,20 @@ func localCredsVars(items []credItem) []credsVar {
 		if it.File {
 			if st, err := os.Stat(it.Local); err == nil {
 				v.FileExists = true
-				v.Mode = fmt.Sprintf("%o", st.Mode().Perm())
-				v.SafeMode = st.Mode().Perm()&0o077 == 0
+				if keyFileOS == "windows" {
+					// Synthetic mode bits on Windows (MO-16): judge the ACL, as the remote status does.
+					switch p := windowsKeyPrivacy(it.Local); {
+					case !p.Known:
+						v.Mode, v.SafeMode = "unknown", true // not verified; not reported as too open
+					case p.Private:
+						v.Mode, v.SafeMode = "restricted", true
+					default:
+						v.Mode = "open"
+					}
+				} else {
+					v.Mode = fmt.Sprintf("%o", st.Mode().Perm())
+					v.SafeMode = st.Mode().Perm()&0o077 == 0
+				}
 			}
 		}
 		out = append(out, v)
