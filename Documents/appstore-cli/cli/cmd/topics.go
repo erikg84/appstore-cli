@@ -20,7 +20,7 @@ type helpTopic struct {
 func static(s string) func() string { return func() string { return strings.TrimLeft(s, "\n") } }
 
 var topicOrder = []string{"release-android", "release-ios", "release-both", "signing-ios", "signing-android", "keystores", "versioning", "age-rating",
-	"reviews", "history", "diagnose", "errors", "journal", "resume", "human-steps", "new-app-onboarding", "fleet-rollout", "troubleshooting-index", "limitations", "coverage", "frictions"}
+	"reviews", "history", "diagnose", "errors", "journal", "resume", "human-steps", "new-app-onboarding", "fleet-rollout", "credentials", "troubleshooting-index", "limitations", "coverage", "frictions"}
 
 var helpTopics = map[string]helpTopic{
 	"release-android": {"release-android", "Release an Android app, step by step", static(`
@@ -137,6 +137,13 @@ A release run pauses with HUMAN_ACTION_REQUIRED and the exact commands; after yo
   appctl reviews list <app> --unanswered --rating 1
   appctl reviews reply <app> --review <id> --text "Thanks" --yes
 Both stores are supported for customer reviews. App Review (Resolution Center) messages are NOT in the public API: see guide limitations.
+
+GOOGLE PLAY WINDOW  The Play Developer API only returns reviews from roughly the last 7 days, and only reviews that have a comment. Older
+Play reviews cannot be listed or replied to through any API: use the Play Console web UI (Quality > Ratings and reviews). appctl cannot
+automate the browser. "reviews list --store android" adds the warning PLAY_REVIEWS_7_DAY_WINDOW (see: appctl errors PLAY_REVIEWS_7_DAY_WINDOW).
+
+RESULT SHAPE (result_shape)  "reviews list" returns a bare JSON array in result (kept for compatibility with existing scripts), not an
+object with a "reviews" key. Warnings and totals live in the envelope (warnings[]), never inside result.
 `)},
 	"history": {"history", "What happened to a release", static(`
   appctl history <app>               store-side history (Play releases and bundles, App Store versions and builds)
@@ -203,6 +210,42 @@ build in the host's login shells (bash -lc, zsh -c) and reports shadowing with t
 ~/.zshenv, ~/.profile and ~/.bash_profile (backups, idempotent, never sudo). Go and the source checkout are located automatically (see
 "appctl help self install"). Windows hosts get appctl.exe in %USERPROFILE%\.local\bin with appctl.exe.previous as the rollback copy.
 Verify the whole fleet in one call: appctl self status --hosts all (build id, path, hosts behind the current commit).
+`)},
+	"credentials": {"credentials", "Publishing credentials on fleet hosts: what is copied, where, and the trade-off", static(`
+WHAT MOVES  Only publishing credentials, from the host you run the command on: the App Store Connect API key (.p8) with ASC_KEY_ID and
+ASC_ISSUER_ID, optionally the analytics key (ASC_ANALYTICS_KEY_FILE/_KEY_ID/_ISSUER_ID), and the Play service-account JSON (PLAY_KEY_FILE).
+Signing keystores and their passwords are never copied (appctl keystore fetch handles keystores, one at a time).
+
+COMMANDS
+  appctl self creds status --hosts all            read-only: names, modes and booleans, never values; live auth check on each host
+  appctl self creds push --hosts mac-studio       plan; add --yes to copy, wire and verify (idempotent; --only apple|google)
+  appctl self creds remove --hosts mac-studio     plan; add --yes to delete what push created and unwire the shell startup files
+
+SECURITY TRADE-OFF  A private key that can publish apps now lives on every host you push to, readable by that host's user and by anyone who
+can become that user. There is no way to take a key back by deleting it: revoke by rotating the key at the provider (App Store Connect >
+Users and Access > Integrations; Google Cloud > the service account's keys) and push the new one. Push only to hosts you trust and remove
+the credentials where they are no longer needed. appctl never prints key text, hashes files with sha256 to prove the copy, and journals
+only host names.
+
+FILES CREATED (exactly these; "appctl self creds push" prints them in result.hosts[].files)
+  macOS / Linux (all in the user's home):
+    ~/.config/appctl/                        directory, mode 700
+    ~/.config/appctl/keys/                   directory, mode 700
+    ~/.config/appctl/keys/asc-key.p8         mode 600            (apple)
+    ~/.config/appctl/keys/asc-analytics-key.p8   mode 600        (apple, only when an analytics key exists on the source host)
+    ~/.config/appctl/keys/play-service-account.json   mode 600   (google)
+    ~/.config/appctl/env                     mode 600: "export NAME=value" lines inside "# appctl-creds:<store>:begin/end" sections
+    ~/.zshenv, ~/.profile, ~/.bash_profile   one added line each: [ -f ~/.config/appctl/env ] && . ~/.config/appctl/env  # appctl-creds
+    ~/.zshenv.bak-pre-appctl-creds (and .profile, .bash_profile)   one backup per file that existed before the first push
+  Windows (user profile):
+    %USERPROFILE%\.config\appctl\keys\...    same key file names; the directory is restricted with icacls to the current user
+    %USERPROFILE%\.config\appctl\env-apple.cmd, env-google.cmd, env.cmd   set "NAME=value" lines
+    HKCU\Environment values (setx) for the pushed names: ASC_KEY_FILE, ASC_KEY_ID, ASC_ISSUER_ID, PLAY_KEY_FILE (+ the 3 analytics names)
+  Temporary files appctl-creds-*.cmd in the profile directory exist only while a script runs.
+
+VERIFY  push compares sha256 of every copied key with the source, then runs the credential checks of "appctl diagnose" in a login shell on
+the host (ASC JWT accepted, Google OAuth token obtained). A host without appctl installed is reported as unverified (appctl self install).
+UNDO  appctl self creds remove --hosts <host> --yes (backups are kept; delete them by hand if you want no trace).
 `)},
 	"troubleshooting-index": {"troubleshooting-index", "Symptom to command", func() string {
 		rows := [][2]string{

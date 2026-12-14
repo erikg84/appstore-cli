@@ -152,6 +152,13 @@ A release run pauses with HUMAN_ACTION_REQUIRED and the exact commands; after yo
   appctl reviews list <app> --unanswered --rating 1
   appctl reviews reply <app> --review <id> --text "Thanks" --yes
 Both stores are supported for customer reviews. App Review (Resolution Center) messages are NOT in the public API: see guide limitations.
+
+GOOGLE PLAY WINDOW  The Play Developer API only returns reviews from roughly the last 7 days, and only reviews that have a comment. Older
+Play reviews cannot be listed or replied to through any API: use the Play Console web UI (Quality > Ratings and reviews). appctl cannot
+automate the browser. "reviews list --store android" adds the warning PLAY_REVIEWS_7_DAY_WINDOW (see: appctl errors PLAY_REVIEWS_7_DAY_WINDOW).
+
+RESULT SHAPE (result_shape)  "reviews list" returns a bare JSON array in result (kept for compatibility with existing scripts), not an
+object with a "reviews" key. Warnings and totals live in the envelope (warnings[]), never inside result.
 ```
 
 ### What happened to a release (`appctl help history`)
@@ -233,6 +240,45 @@ build in the host's login shells (bash -lc, zsh -c) and reports shadowing with t
 Verify the whole fleet in one call: appctl self status --hosts all (build id, path, hosts behind the current commit).
 ```
 
+### Publishing credentials on fleet hosts: what is copied, where, and the trade-off (`appctl help credentials`)
+
+```text
+WHAT MOVES  Only publishing credentials, from the host you run the command on: the App Store Connect API key (.p8) with ASC_KEY_ID and
+ASC_ISSUER_ID, optionally the analytics key (ASC_ANALYTICS_KEY_FILE/_KEY_ID/_ISSUER_ID), and the Play service-account JSON (PLAY_KEY_FILE).
+Signing keystores and their passwords are never copied (appctl keystore fetch handles keystores, one at a time).
+
+COMMANDS
+  appctl self creds status --hosts all            read-only: names, modes and booleans, never values; live auth check on each host
+  appctl self creds push --hosts mac-studio       plan; add --yes to copy, wire and verify (idempotent; --only apple|google)
+  appctl self creds remove --hosts mac-studio     plan; add --yes to delete what push created and unwire the shell startup files
+
+SECURITY TRADE-OFF  A private key that can publish apps now lives on every host you push to, readable by that host's user and by anyone who
+can become that user. There is no way to take a key back by deleting it: revoke by rotating the key at the provider (App Store Connect >
+Users and Access > Integrations; Google Cloud > the service account's keys) and push the new one. Push only to hosts you trust and remove
+the credentials where they are no longer needed. appctl never prints key text, hashes files with sha256 to prove the copy, and journals
+only host names.
+
+FILES CREATED (exactly these; "appctl self creds push" prints them in result.hosts[].files)
+  macOS / Linux (all in the user's home):
+    ~/.config/appctl/                        directory, mode 700
+    ~/.config/appctl/keys/                   directory, mode 700
+    ~/.config/appctl/keys/asc-key.p8         mode 600            (apple)
+    ~/.config/appctl/keys/asc-analytics-key.p8   mode 600        (apple, only when an analytics key exists on the source host)
+    ~/.config/appctl/keys/play-service-account.json   mode 600   (google)
+    ~/.config/appctl/env                     mode 600: "export NAME=value" lines inside "# appctl-creds:<store>:begin/end" sections
+    ~/.zshenv, ~/.profile, ~/.bash_profile   one added line each: [ -f ~/.config/appctl/env ] && . ~/.config/appctl/env  # appctl-creds
+    ~/.zshenv.bak-pre-appctl-creds (and .profile, .bash_profile)   one backup per file that existed before the first push
+  Windows (user profile):
+    %USERPROFILE%\.config\appctl\keys\...    same key file names; the directory is restricted with icacls to the current user
+    %USERPROFILE%\.config\appctl\env-apple.cmd, env-google.cmd, env.cmd   set "NAME=value" lines
+    HKCU\Environment values (setx) for the pushed names: ASC_KEY_FILE, ASC_KEY_ID, ASC_ISSUER_ID, PLAY_KEY_FILE (+ the 3 analytics names)
+  Temporary files appctl-creds-*.cmd in the profile directory exist only while a script runs.
+
+VERIFY  push compares sha256 of every copied key with the source, then runs the credential checks of "appctl diagnose" in a login shell on
+the host (ASC JWT accepted, Google OAuth token obtained). A host without appctl installed is reported as unverified (appctl self install).
+UNDO  appctl self creds remove --hosts <host> --yes (backups are kept; delete them by hand if you want no trace).
+```
+
 ### Permanent limitations (do not retry around them) (`appctl help limitations`)
 
 ```text
@@ -288,6 +334,7 @@ By error code:
   BUILD_ARTIFACT_MISMATCH                    Bump the version first (appctl version bump), then rebuild with --clean-clone.
   BUILD_FAILED                               Read the tail of the log (appctl build log <run-id>), fix the cause, and re-run the same build command (it is idempotent).
   CRASHLYTICS_ERROR                          Enable the Crashlytics export / grant access, then retry.
+  CREDS_PUSH_FAILED                          Fix the source: ASC_KEY_FILE/ASC_KEY_ID/ASC_ISSUER_ID and PLAY_KEY_FILE must resolve on this host.
   DIAG_CHECKS_FAILED                         Apply the `fix` of each failing check, then re-run `appctl diag`.
   ERROR_CODE_NOT_FOUND                       Use `appctl errors` to list codes, or `appctl errors --match "<text>"` to search by pasted error text.
   FIREBASE_API_ERROR                         Fix the permission or linkage named in the message, then retry.
@@ -318,6 +365,7 @@ By error code:
   PLAY_PACKAGE_MISMATCH                      Pass the right --app, or rebuild the correct module/flavor.
   PLAY_PACKAGE_NOT_FOUND_OR_NO_ACCESS        A human grants the service account access to the app in Play Console (Users and permissions > service account > App permissions).
   PLAY_RATE_LIMIT                            Wait and retry with exponential backoff (start at 30s).
+  PLAY_REVIEWS_7_DAY_WINDOW                  Open the Play Console in a browser: your app > Quality > Ratings and reviews > Reviews, to read or reply to reviews older than about 7 days.
   PLAY_ROLLOUT_IN_PROGRESS                   Finish the rollout first: `appctl rollout complete --app <app> --track <track> --yes`.
   PLAY_VERSIONCODE_ALREADY_USED              Increase versionCode in the app's build config, rebuild and re-sign the .aab.
   PLAY_WRONG_SIGNING_KEY                     Find the upload keystore whose SHA1 equals the EXPECTED fingerprint (search the project's keystores; do not trust the credentials manifest, it can point at the wrong key).
@@ -1253,7 +1301,7 @@ FLAGS
   --deep                         bool      Also run the slower checks (every alias live, codesign authority)
   --from-error                   string    Pasted error text: match the catalog and run only the follow-up checks for it (- reads stdin)
   --ipa                          string    Check this .ipa (bundle id, build number, embedded provisioning profile)
-  --store                        string    apple|ios, google|android|play or all (default all)
+  --store                        string    Store: apple|ios, google|android|play, or all|both (default all) (default all)
 
 EXIT CODES
   0  ok           The command succeeded (verdict pass, or warn with only informational warnings).
@@ -1704,7 +1752,7 @@ FLAGS
   --include                      string    Sources: remote (the stores), local (the publish journal) or both (default remote,local)
   --limit                        int       Maximum timeline events returned (0 = all); the summary always covers everything (default 100)
   --since                        string    Only events newer than this: 24h, 7d, 2w, 2026-12-01 or RFC3339 (undated Play events are kept)
-  --store                        string    apple|ios, google|android|play or all (default all)
+  --store                        string    Store: apple|ios, google|android|play, or all|both (default all) (default all)
 
 EXIT CODES
   0  ok           The command succeeded (verdict pass, or warn with only informational warnings).
@@ -1799,7 +1847,7 @@ USAGE
   appctl iap list <app> [flags]
 
 FLAGS
-  --store                        string    Platform to query: ios, android, or both (default both)
+  --store                        string    Store: apple|ios, google|android|play, or all|both (default both) (default both)
 
 EXIT CODES
   0  ok           The command succeeded (verdict pass, or warn with only informational warnings).
@@ -1864,7 +1912,7 @@ USAGE
 
 FLAGS
   --breakdown                    string    Android breakdown: overview, country, device, os_version, app_version, language, or carrier (default overview)
-  --store                        string    Platform to query: ios, android, or both (default both)
+  --store                        string    Store: apple|ios, google|android|play, or all|both (default both) (default both)
 
 EXIT CODES
   0  ok           The command succeeded (verdict pass, or warn with only informational warnings).
@@ -2229,7 +2277,7 @@ FLAGS
   --limit                        int       Maximum records to return (0 = all) (default 50)
   --outcome                      string    Only this outcome: ok|refused|failed
   --since                        string    Only records newer than this: 24h, 7d, 2w, 2026-12-01 or RFC3339
-  --store                        string    Only this store: google|android|play or apple|ios
+  --store                        string    Only this store: apple|ios or google|android|play (all|both = no filter)
   --until                        string    Only records older than this (same formats as --since)
 
 EXIT CODES
@@ -3070,7 +3118,7 @@ FLAGS
   --dry-run                      bool      Validate only; never commit (same as omitting --yes)
   --from                         string    Source track (required)
   --status                       string    Release status on the destination: draft|completed
-  --store                        string    Store (only google has tracks) (default google)
+  --store                        string    Store: apple|ios or google|android|play (default google); only google has tracks (default google)
   --timeout                      duration  Overall time limit (default 10m0s)
   --to                           string    Destination track (required)
   --yes                          bool      Commit the promotion
@@ -3425,7 +3473,7 @@ FLAGS
   --signing-host                 string    iOS signing host (default: the profile's)
   --skip-diagnose                bool      Skip the diagnose part of preflight
   --skip-verify                  bool      Skip the final live-state verification (run appctl release verify later; useful while a store is still propagating)
-  --stores                       string    Stores to release to: apple, google or both (default apple,google)
+  --stores                       string    Stores to release to, comma-separated: apple|ios, google|android|play, all|both (default apple,google)
   --test                         bool      Run the profile's unit tests before the Android build
   --uses-non-exempt-encryption   bool      Export-compliance answer when the build has none yet
   --version                      string    Marketing version to release, e.g. 1.1.1 (required) (required)
@@ -3659,7 +3707,7 @@ FLAGS
   --allow-pending                bool      Treat an App Store version in review/release pipeline as OK (default true)
   --android-code                 int64     Expected versionCode (default: the repo's)
   --ios-build                    string    Expected iOS build (default: the repo's)
-  --stores                       string    Stores to verify (default apple,google)
+  --stores                       string    Stores to verify, comma-separated: apple|ios, google|android|play, all|both (default apple,google)
   --track                        string    Play track expected to hold the release (default production)
   --version                      string    Expected marketing version (default: the repo's)
 
@@ -4257,6 +4305,11 @@ List customer reviews, and reply to them.
 Each review shows its id, rating, title, body, reviewer, date and whether the developer
 already responded. App Review (Resolution Center) messages and rejection replies are NOT available in the public App Store Connect API: appctl cannot read or answer them (see `appctl errors ASC_RESOLUTION_CENTER_NOT_AVAILABLE`). Customer reviews on the store page are supported.
 
+GOOGLE PLAY WINDOW: Google Play's reviews API returns only reviews from roughly the last 7 days, so this list is incomplete for older Play reviews; read or reply to older ones in the Play Console web UI (your app > Quality > Ratings and reviews > Reviews). appctl does not automate the browser. The warning PLAY_REVIEWS_7_DAY_WINDOW is added to every listing that includes Google Play.
+
+RESULT SHAPE: with -o json, result is a bare JSON array of reviews (kept for compatibility), unlike the object-shaped results of other
+commands; count it with length, unanswered ones have hasResponse=false.
+
 USAGE
   appctl reviews <app> [flags]
 
@@ -4269,7 +4322,7 @@ FLAGS
   --limit                        int       Maximum number of reviews to show (0 = all)
   --rating                       int       Only reviews with exactly this star rating (1-5)
   --since                        string    Only reviews newer than this (e.g. 7d, 2026-11-01)
-  --store                        string    Platform to query: ios, android, or both (default both)
+  --store                        string    Store: apple|ios, google|android|play, or all|both (default both) (default both)
   --territory                    string    App Store only: storefront, ISO alpha-3 (USA, GBR, ...)
   --unanswered                   bool      Only reviews without a developer response
 
@@ -4333,6 +4386,10 @@ appctl reviews list - List reviews with ids and response state, filtered
 
 Lists customer reviews of both stores (or --store) with id, rating, title, body, date and whether the developer already responded. App Review (Resolution Center) messages are not available through any public API.
 
+GOOGLE PLAY 7-DAY WINDOW: Google's reviews.list returns only reviews from roughly the last 7 days. Every listing that includes Google Play carries the warning PLAY_REVIEWS_7_DAY_WINDOW (with a next action); older Play reviews can only be read or answered in the Play Console web UI (Quality > Ratings and reviews). appctl does no browser automation.
+
+RESULT SHAPE (result_shape): result is a bare JSON array of review objects, kept for compatibility with existing consumers; there is no count/unanswered wrapper. Use the array length and hasResponse.
+
 WHEN TO USE
   Triage reviews after a release.
 
@@ -4343,7 +4400,7 @@ FLAGS
   --limit                        int       Maximum number of reviews to show (0 = all)
   --rating                       int       Only reviews with exactly this star rating (1-5)
   --since                        string    Only reviews newer than this (e.g. 7d, 2026-11-01)
-  --store                        string    Platform to query: ios, android, or both (default both)
+  --store                        string    Store: apple|ios, google|android|play, or all|both (default both) (default both)
   --territory                    string    App Store only: storefront, ISO alpha-3 (USA, GBR, ...)
   --unanswered                   bool      Only reviews without a developer response
 
@@ -4395,7 +4452,7 @@ UNDO
   Nothing to undo.
 
 NOTES
-  Filters: --unanswered, --rating, --since, --territory (App Store only). Each review has id and hasResponse. App Review (Resolution Center) messages and rejection replies are NOT available in the public App Store Connect API: appctl cannot read or answer them (see `appctl errors ASC_RESOLUTION_CENTER_NOT_AVAILABLE`). Customer reviews on the store page are supported.
+  Filters: --unanswered, --rating, --since, --territory (App Store only). Each review has id and hasResponse. result_shape: a bare JSON array (compat), not an object. Play lists carry warning PLAY_REVIEWS_7_DAY_WINDOW (Google returns ~7 days only). App Review (Resolution Center) messages and rejection replies are NOT available in the public App Store Connect API: appctl cannot read or answer them (see `appctl errors ASC_RESOLUTION_CENTER_NOT_AVAILABLE`). Customer reviews on the store page are supported.
 
 SEE ALSO
   reviews reply
@@ -4430,7 +4487,7 @@ FLAGS
   --dry-run                      bool      Only report what would be sent
   --replace                      bool      Replace an existing response (Apple: delete then re-create)
   --review                       string    Review id (from `appctl reviews list`)
-  --store                        string    apple or google (default apple)
+  --store                        string    Store: apple|ios or google|android|play (default apple) (default apple)
   --text                         string    Reply text
   --text-file                    string    Read the reply text from this file
   --yes                          bool      Really send the reply (default: dry run)
@@ -4511,7 +4568,7 @@ USAGE
 
 FLAGS
   --review                       string    Review id
-  --store                        string    apple or google (default apple)
+  --store                        string    Store: apple|ios or google|android|play (default apple) (default apple)
 
 EXIT CODES
   0  ok           The command succeeded (verdict pass, or warn with only informational warnings).
@@ -4581,7 +4638,7 @@ SUBCOMMANDS
 FLAGS
   --app                          string    App alias or Play package (required)
   --dry-run                      bool      Validate only; never commit (same as omitting --yes)
-  --store                        string    Store (only google has rollouts) (default google)
+  --store                        string    Store: apple|ios or google|android|play (default google); only google has rollouts (default google)
   --timeout                      duration  Overall time limit (default 10m0s)
   --track                        string    Track (default production)
   --yes                          bool      Commit the change
@@ -4788,6 +4845,7 @@ USAGE
   appctl self
 
 SUBCOMMANDS
+  creds              Distribute publishing credentials to fleet hosts (status, push, remove)
   install            Build appctl for each host's OS/arch and install it with a rollback point
   rollback           Point appctl on each host back at the previous release
   rollout            Install on many hosts, one after another, stopping at the first failure
@@ -4795,6 +4853,237 @@ SUBCOMMANDS
 
 SEE ALSO
   appctl capabilities --command "self"
+  appctl help troubleshooting-index
+```
+
+### appctl self creds
+
+```text
+appctl self creds - Distribute publishing credentials to fleet hosts (status, push, remove)
+
+Moves the App Store Connect API key and the Play service-account key from this host to other fleet hosts so agents there can run real store commands, checks them, and removes them again. Run `appctl help credentials` for the exact files created per OS and the security trade-off.
+
+USAGE
+  appctl self creds
+
+SUBCOMMANDS
+  push               Copy the publishing keys to hosts and wire them into the login shells (plan unless --yes)
+  remove             Delete what push created on hosts and unwire the env file
+  status             Per host: which credential variables resolve, key file modes, and whether live auth works (names and booleans only)
+
+SEE ALSO
+  appctl capabilities --command "self creds"
+  appctl help troubleshooting-index
+```
+
+### appctl self creds push
+
+```text
+appctl self creds push - Copy the publishing keys to hosts and wire them into the login shells (plan unless --yes)
+
+Copies the .p8 key(s) and the Play service-account JSON to ~/.config/appctl/keys (mode 700, files 600; Windows: %USERPROFILE%\.config\appctl\keys restricted with icacls), compares sha256 after the copy, writes ~/.config/appctl/env (mode 600; Windows: env-<store>.cmd + env.cmd and setx for the pushed names) and wires it idempotently into ~/.zshenv, ~/.profile and ~/.bash_profile (marker "# appctl-creds", backups <file>.bak-pre-appctl-creds). Then runs the credential checks of appctl diagnose on the host. Unreachable hosts are refused before anything is changed. Source: this host's environment/credential files; keystores and signing passwords are never copied. Journaled with host names only. Without --yes only the plan (with the exact files) is printed. See: appctl help credentials.
+
+WHEN TO USE
+  An agent on another fleet host must run real store commands.
+
+PREREQUISITES
+  - ASC_KEY_FILE/ASC_KEY_ID/ASC_ISSUER_ID and/or PLAY_KEY_FILE resolve on this host
+  - ssh aliases that work non-interactively
+
+USAGE
+  appctl self creds push [flags]
+
+FLAGS
+  --dry-run                      bool      Print the plan only
+  --host                         string    Alias of --hosts for a single host
+  --hosts                        string    Comma-separated ssh aliases, or all (macbook-pro,mac-studio,mac-mini,dualrig,singlerig,dell-xps,blackprime,blackpicollo)
+  --only                         string    Only this store: apple|ios or google|android|play (default: both)
+  --yes                          bool      Apply (default: print the plan)
+
+EXIT CODES
+  0  ok           The command succeeded (verdict pass, or warn with only informational warnings).
+  1  failure      Generic or unclassified failure; read error.code and error.message.
+  2  usage        Bad flags, arguments or unsupported flag combination. Nothing was sent to a store.
+  3  not_found    Unknown app alias, missing App Store Connect id / Play package, or the target version/track does not exist.
+
+JSON OUTPUT (-o json: one envelope on stdout; command data is `result`)
+  result.action: string
+  result.only: string (optional)
+  result.source: [object] (optional)
+  result.hosts: [object]
+  result.applied: bool
+  result.note: string (optional)
+
+EXAMPLES
+  appctl self creds push --hosts mac-studio
+  appctl self creds push --hosts mac-studio,dualrig --only apple --yes
+  appctl self creds push --hosts deadhost --yes
+      # refused: unreachable
+  appctl self creds push --hosts mac-studio
+  appctl self creds push --hosts mac-studio,dualrig --only apple --yes
+  appctl self creds push --hosts deadhost --yes
+      # refused: the host is unreachable and nothing is changed  [FAILURE SCENARIO]
+
+COMMON ERRORS
+  CREDS_PUSH_FAILED                    exit 5  Distributing publishing credentials to a fleet host failed or could not be verified.
+      fix: Fix the source: ASC_KEY_FILE/ASC_KEY_ID/ASC_ISSUER_ID and PLAY_KEY_FILE must resolve on this host.
+  HOST_UNREACHABLE                     exit 6  A fleet host cannot be reached over ssh.
+      fix: Check the alias exists in ~/.ssh/config and the host is on; retry.
+  USAGE_ERROR                          exit 2  Bad flags, arguments or command.
+      fix: Correct the command line using `appctl capabilities --command "<command>"`.
+  (every code: appctl errors; guide: appctl help troubleshooting-index)
+
+SIDE EFFECTS
+  - Copies private keys to each host's ~/.config/appctl/keys and edits ~/.zshenv, ~/.profile, ~/.bash_profile (with backups).
+
+UNDO
+  appctl self creds remove --hosts <host> --yes; rotate the keys at the provider to revoke
+
+NOTES
+  Touches only ~/.config/appctl, the three shell startup files and (Windows) HKCU\Environment on the target hosts; never prints key text or values; keystores are never copied.
+
+SEE ALSO
+  help credentials
+  self creds status
+  self creds remove
+  appctl capabilities --command "self creds push"
+  appctl help troubleshooting-index
+```
+
+### appctl self creds remove
+
+```text
+appctl self creds remove - Delete what push created on hosts and unwire the env file
+
+Deletes the key files and the env sections that push created for the selected stores (--only), and, when nothing is left, the env file and the marker lines in ~/.zshenv, ~/.profile and ~/.bash_profile (Windows: the files and the HKCU\Environment values). The .bak-pre-appctl-creds backups are kept. Revoking the keys themselves is done by rotating them at the provider. Without --yes only the plan is printed.
+
+WHEN TO USE
+  A host no longer needs to publish, or before rotating keys.
+
+USAGE
+  appctl self creds remove [flags]
+
+FLAGS
+  --dry-run                      bool      Print the plan only
+  --host                         string    Alias of --hosts for a single host
+  --hosts                        string    Comma-separated ssh aliases, or all (macbook-pro,mac-studio,mac-mini,dualrig,singlerig,dell-xps,blackprime,blackpicollo)
+  --only                         string    Only this store: apple|ios or google|android|play (default: both)
+  --yes                          bool      Apply (default: print the plan)
+
+EXIT CODES
+  0  ok           The command succeeded (verdict pass, or warn with only informational warnings).
+  1  failure      Generic or unclassified failure; read error.code and error.message.
+  2  usage        Bad flags, arguments or unsupported flag combination. Nothing was sent to a store.
+  3  not_found    Unknown app alias, missing App Store Connect id / Play package, or the target version/track does not exist.
+
+JSON OUTPUT (-o json: one envelope on stdout; command data is `result`)
+  result.action: string
+  result.only: string (optional)
+  result.source: [object] (optional)
+  result.hosts: [object]
+  result.applied: bool
+  result.note: string (optional)
+
+EXAMPLES
+  appctl self creds remove --hosts mac-studio
+  appctl self creds remove --hosts mac-studio --only google --yes
+  appctl self creds remove --hosts all --yes
+  appctl self creds remove --hosts mac-studio
+  appctl self creds remove --hosts mac-studio --only google --yes
+  appctl self creds remove --hosts deadhost --yes
+      # refused: unreachable  [FAILURE SCENARIO]
+
+COMMON ERRORS
+  CREDS_PUSH_FAILED                    exit 5  Distributing publishing credentials to a fleet host failed or could not be verified.
+      fix: Fix the source: ASC_KEY_FILE/ASC_KEY_ID/ASC_ISSUER_ID and PLAY_KEY_FILE must resolve on this host.
+  HOST_UNREACHABLE                     exit 6  A fleet host cannot be reached over ssh.
+      fix: Check the alias exists in ~/.ssh/config and the host is on; retry.
+  USAGE_ERROR                          exit 2  Bad flags, arguments or command.
+      fix: Correct the command line using `appctl capabilities --command "<command>"`.
+  (every code: appctl errors; guide: appctl help troubleshooting-index)
+
+SIDE EFFECTS
+  - Deletes the key files and env sections push created; removes the marker lines from the shell startup files.
+
+UNDO
+  appctl self creds push --hosts <host> --yes
+
+NOTES
+  Touches only ~/.config/appctl, the three shell startup files and (Windows) HKCU\Environment on the target hosts; never prints key text or values; keystores are never copied.
+
+SEE ALSO
+  help credentials
+  self creds push
+  appctl capabilities --command "self creds remove"
+  appctl help troubleshooting-index
+```
+
+### appctl self creds status
+
+```text
+appctl self creds status - Per host: which credential variables resolve, key file modes, and whether live auth works (names and booleans only)
+
+Read-only. For each host: whether ASC_KEY_FILE, ASC_KEY_ID, ASC_ISSUER_ID, the optional ASC_ANALYTICS_* variables and PLAY_KEY_FILE resolve in a login shell, whether each key file exists and has safe permissions (600; Windows: directory restricted to the user), whether the env file is wired into the login shells, and the credential checks of "appctl diagnose" run on the host (ASC JWT accepted, Google OAuth token obtained). Prints names, modes and booleans only, never values.
+
+WHEN TO USE
+  Before pushing credentials, or when an agent on another host cannot authenticate.
+
+PREREQUISITES
+  - ssh aliases that work non-interactively
+
+USAGE
+  appctl self creds status [flags]
+
+FLAGS
+  --host                         string    Alias of --hosts for a single host
+  --hosts                        string    Comma-separated ssh aliases, or all (macbook-pro,mac-studio,mac-mini,dualrig,singlerig,dell-xps,blackprime,blackpicollo)
+  --only                         string    Only this store: apple|ios or google|android|play (default: both)
+
+EXIT CODES
+  0  ok           The command succeeded (verdict pass, or warn with only informational warnings).
+  1  failure      Generic or unclassified failure; read error.code and error.message.
+  2  usage        Bad flags, arguments or unsupported flag combination. Nothing was sent to a store.
+  3  not_found    Unknown app alias, missing App Store Connect id / Play package, or the target version/track does not exist.
+
+JSON OUTPUT (-o json: one envelope on stdout; command data is `result`)
+  result.action: string
+  result.only: string (optional)
+  result.source: [object] (optional)
+  result.hosts: [object]
+  result.applied: bool
+  result.note: string (optional)
+
+EXAMPLES
+  appctl self creds status --hosts all
+  appctl self creds status --host mac-studio --only apple -o json
+  appctl self creds status --hosts deadhost
+      # unreachable hosts are reported per host
+  appctl self creds status --hosts all
+  appctl self creds status --host mac-studio --only apple -o json
+  appctl self creds status --hosts deadhost
+      # reported unreachable per host  [FAILURE SCENARIO]
+
+COMMON ERRORS
+  CREDS_PUSH_FAILED                    exit 5  Distributing publishing credentials to a fleet host failed or could not be verified.
+      fix: Fix the source: ASC_KEY_FILE/ASC_KEY_ID/ASC_ISSUER_ID and PLAY_KEY_FILE must resolve on this host.
+  USAGE_ERROR                          exit 2  Bad flags, arguments or command.
+      fix: Correct the command line using `appctl capabilities --command "<command>"`.
+  (every code: appctl errors; guide: appctl help troubleshooting-index)
+
+SIDE EFFECTS
+  - None: read-only.
+
+UNDO
+  Nothing to undo.
+
+NOTES
+  Read-only; prints variable names, modes and booleans only.
+
+SEE ALSO
+  help credentials
+  self creds push
+  diagnose
+  appctl capabilities --command "self creds status"
   appctl help troubleshooting-index
 ```
 
@@ -5693,7 +5982,7 @@ USAGE
   appctl subscriptions list <app> [flags]
 
 FLAGS
-  --store                        string    Platform to query: ios, android, or both (default both)
+  --store                        string    Store: apple|ios, google|android|play, or all|both (default both) (default both)
 
 EXIT CODES
   0  ok           The command succeeded (verdict pass, or warn with only informational warnings).
@@ -5969,7 +6258,7 @@ FLAGS
   --notes-file                   string    Read Play release notes from a file
   --notes-lang                   string    Release notes language (default en-US)
   --status                       string    Play release status: draft|completed (default completed; draft on production)
-  --store                        string    google or apple (default: inferred from the file extension)
+  --store                        string    Store: apple|ios or google|android|play (default inferred from the file extension)
   --timeout                      duration  Overall time limit (default 1h0m0s)
   --track                        string    Play track: internal|alpha|beta|production (default internal)
   --validate-only                bool      Apple: ask Apple to validate the IPA instead of uploading it
@@ -6632,6 +6921,30 @@ Exit codes: 0 ok, 1 failure, 2 usage, 3 not found, 4 auth, 5 precondition/human 
 - Fix:
   - If still in review, wait and re-run verify.
   - If a store lacks the version, resume the run: appctl release resume <run-id>.
+
+### PLAY_REVIEWS_7_DAY_WINDOW
+
+- Exit code: 5 (precondition)
+- Meaning: Google Play's reviews API only returns reviews from roughly the last 7 days.
+- Cause: reviews.list in the Google Play Developer API returns only reviews created or modified in the last week; older reviews (and replies to them) exist only in the Play Console web UI. This is a limit of Google's API, not of appctl.
+- How to confirm:
+  - appctl reviews list <app> --store google -o json carries the warning PLAY_REVIEWS_7_DAY_WINDOW on every Play listing.
+- Fix:
+  - Open the Play Console in a browser: your app > Quality > Ratings and reviews > Reviews, to read or reply to reviews older than about 7 days.
+  - Reply to recent reviews with `appctl reviews reply <app> --store google --review <id> --text ... --yes`.
+  - Run `appctl reviews list` regularly (at least weekly) if you need a local record of Play reviews: the journal keeps no review text.
+
+### CREDS_PUSH_FAILED
+
+- Exit code: 5 (environment)
+- Meaning: Distributing publishing credentials to a fleet host failed or could not be verified.
+- Cause: A source variable or key file is missing here, the host is unreachable, a copy failed, the sha256 of the copied file differs, or the credential check on the host failed.
+- How to confirm:
+  - appctl self creds status --hosts <host> -o json  (names, modes and booleans only)
+- Fix:
+  - Fix the source: ASC_KEY_FILE/ASC_KEY_ID/ASC_ISSUER_ID and PLAY_KEY_FILE must resolve on this host.
+  - Check `ssh <host> true`, then run `appctl self creds push --hosts <host> --yes` again (it is idempotent).
+  - To undo: `appctl self creds remove --hosts <host> --yes`.
 
 ### SELF_INSTALL_FAILED
 
@@ -7479,7 +7792,7 @@ Exit codes: 0 ok, 1 failure, 2 usage, 3 not found, 4 auth, 5 precondition/human 
 
 Generated by `appctl docs --coverage` (also `appctl help coverage`). Every manual step of the Weekend Playbook 1.1.0 and Cabinet Doors 5.0.1 releases maps to an appctl command and a test; `TestCoverageAndFrictions` fails if a row points to a command, flag or test that does not exist.
 
-Rows: 70
+Rows: 75
 
 | Platform | Manual step | appctl | Test | Status |
 |---|---|---|---|---|
@@ -7544,6 +7857,11 @@ Rows: 70
 | BOTH | Windows host install replacing the copy PATH finds (or .local\bin), previous-copy rollback, via a shipped .cmd script | `appctl self rollback` | `TestSelfWindows` | codified |
 | BOTH | Windows code-integrity (Smart App Control) block detected, diagnosed and rolled back with a step trace | `appctl self install` | `TestSelfWindowsPolicyBlockAndDiagnostics` | codified |
 | BOTH | ssh banner noise (post-quantum warning, stream fd) never fails or pollutes a result | `appctl self status --hosts` | `TestCleanSSHNoiseAndExitStatus` | codified |
+| BOTH | Give other fleet hosts the publishing credentials (keys copied 600/700, env wired, sha256-checked, live-verified) | `appctl self creds push` | `TestSelfCredsPushRemove` | codified |
+| BOTH | See which credential variables/files/live auth work on each host without printing values | `appctl self creds status` | `TestSelfCredsStatus` | codified |
+| BOTH | Take the credentials off a host again | `appctl self creds remove` | `TestSelfCredsPushRemove` | codified |
+| BOTH | Same store spellings everywhere (apple=ios, google=android=play, all=both) | `appctl reviews --store` | `TestStoreFlagsAcceptBothSpellings` | codified |
+| ANDROID | Play reviews only cover ~7 days; warn and point to the Play Console web UI | `appctl reviews list --store android` | `TestReviewsPlayWindowWarning` | codified |
 | BOTH | Which hosts run which build, and which are behind main | `appctl self status --hosts` | `TestSelfStatus` | codified |
 | BOTH | Long builds exceed tool timeouts: tracked background jobs, never pkill | `appctl jobs cancel` | `TestJobs` | codified |
 | BOTH | Run a build/sign/release detached and collect it later | `appctl release run --detach` | `TestJobs` | codified |

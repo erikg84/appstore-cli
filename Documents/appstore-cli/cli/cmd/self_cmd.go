@@ -1218,6 +1218,7 @@ func newSelfCmd() *cobra.Command {
   appctl self status --hosts mac-studio,dualrig -o json
   appctl self status --hosts deadhost   # unreachable hosts are reported per host`, "status", false),
 	)
+	cmd.AddCommand(newCredsCmd())
 	return cmd
 }
 

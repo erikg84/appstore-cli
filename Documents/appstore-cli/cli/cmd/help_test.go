@@ -12,7 +12,7 @@ import (
 )
 
 var requiredTopics = []string{"release-android", "release-ios", "release-both", "signing-ios", "signing-android", "keystores", "versioning", "age-rating",
-	"reviews", "history", "diagnose", "errors", "journal", "resume", "human-steps", "new-app-onboarding", "fleet-rollout", "troubleshooting-index", "limitations", "coverage", "frictions"}
+	"reviews", "history", "diagnose", "errors", "journal", "resume", "human-steps", "new-app-onboarding", "fleet-rollout", "troubleshooting-index", "limitations", "coverage", "frictions", "credentials"}
 
 func TestHelpSystem(t *testing.T) {
 	root := newRootCmd()
