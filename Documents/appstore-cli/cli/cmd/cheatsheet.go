@@ -76,6 +76,7 @@ appctl signing certs revoke <id> [--yes]    Refuses while profiles use it or if 
 appctl reviews list venus [--unanswered --rating 1 --since 7d --territory USA]   Reviews with ids and response state
 appctl reviews reply venus --review ID --text "..." [--store google] [--replace] [--yes]   Reply (dry run unless --yes)
 appctl reviews reply-status venus --review ID   NONE | PENDING_PUBLISH | PUBLISHED
+appctl reviews list --package com.example.legacy   Reviews of an app not in the registry (--app-id / --bundle-id for iOS)
 (App Review Resolution Center messages are NOT in the public API: a human answers them)
 appctl age-rating get <app> | set <app> --field socialMedia --value false [--yes]   Age rating of the editable appInfo
 

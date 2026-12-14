@@ -4,12 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/dallaslabs/appctl/core/apperr"
 	"github.com/dallaslabs/appctl/core/asc"
+	"github.com/dallaslabs/appctl/core/config"
 	"github.com/dallaslabs/appctl/core/envelope"
 	"github.com/dallaslabs/appctl/core/journal"
 	"github.com/dallaslabs/appctl/core/store"
@@ -30,6 +32,7 @@ const playReviewsWindowNote = "Google Play's reviews API returns only reviews fr
 const resolutionCenterNote = "App Review (Resolution Center) messages and rejection replies are NOT available in the public App Store Connect API: appctl cannot read or answer them (see `appctl errors ASC_RESOLUTION_CENTER_NOT_AVAILABLE`). Customer reviews on the store page are supported."
 
 type reviewListOpts struct {
+	target     reviewTarget
 	store      string
 	limit      int
 	unanswered bool
@@ -39,12 +42,115 @@ type reviewListOpts struct {
 }
 
 func addReviewListFlags(cmd *cobra.Command, o *reviewListOpts) {
+	addReviewTargetFlags(cmd, &o.target)
 	cmd.Flags().StringVar(&o.store, "store", "both", storeUsage("both"))
 	cmd.Flags().IntVar(&o.limit, "limit", 0, "Maximum number of reviews to show (0 = all)")
 	cmd.Flags().BoolVar(&o.unanswered, "unanswered", false, "Only reviews without a developer response")
 	cmd.Flags().IntVar(&o.rating, "rating", 0, "Only reviews with exactly this star rating (1-5)")
 	cmd.Flags().StringVar(&o.since, "since", "", "Only reviews newer than this (e.g. 7d, 2026-11-01)")
 	cmd.Flags().StringVar(&o.territory, "territory", "", "App Store only: storefront, ISO alpha-3 (USA, GBR, ...)")
+}
+
+// reviewTarget selects an app by store id instead of a registry alias, so reviews of legacy apps that
+// appctl's registry does not know (an old Play package, an ASC app id) can be read. Read-only commands only.
+type reviewTarget struct {
+	pkg      string
+	appID    string
+	bundleID string
+}
+
+const reviewTargetNote = "Instead of <app>, a legacy app that is not in appctl's registry can be named by store id: --package (Google Play) and/or --app-id or --bundle-id (App Store). <app> and these flags are mutually exclusive."
+
+func addReviewTargetFlags(cmd *cobra.Command, t *reviewTarget) {
+	cmd.Flags().StringVar(&t.pkg, "package", "", "Google Play package of an app not in the registry (instead of <app>)")
+	cmd.Flags().StringVar(&t.appID, "app-id", "", "App Store Connect numeric app id of an app not in the registry (instead of <app>)")
+	cmd.Flags().StringVar(&t.bundleID, "bundle-id", "", "App Store bundle id of an app not in the registry, resolved to its ASC app id (instead of <app>)")
+}
+
+var (
+	playPackageRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$`)
+	ascAppIDRe    = regexp.MustCompile(`^[0-9]+$`)
+	bundleIDRe    = regexp.MustCompile(`^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$`)
+)
+
+func (t reviewTarget) set() bool { return t.pkg != "" || t.appID != "" || t.bundleID != "" }
+
+// label names the target in the envelope and in messages: the ids given, joined.
+func (t reviewTarget) label() string {
+	var parts []string
+	for _, s := range []string{t.pkg, t.appID, t.bundleID} {
+		if s != "" {
+			parts = append(parts, s)
+		}
+	}
+	return strings.Join(parts, ",")
+}
+
+// validate checks the alias/flag exclusivity and the id formats. Nothing is sent to a store.
+func (t reviewTarget) validate(args []string) error {
+	switch {
+	case len(args) > 0 && t.set():
+		return apperr.Usage("pass either an app alias or --package/--app-id/--bundle-id, not both")
+	case len(args) == 0 && !t.set():
+		return apperr.Usage("pass an app alias (see `appctl apps`) or, for an app not in the registry, --package and/or --app-id/--bundle-id")
+	case len(args) > 1:
+		return apperr.Usage("pass one app alias")
+	case t.appID != "" && t.bundleID != "":
+		return apperr.Usage("--app-id and --bundle-id both name the App Store app; pass one")
+	case t.pkg != "" && !playPackageRe.MatchString(t.pkg):
+		return apperr.Usage("--package %q is not a Play package name (e.g. com.example.app)", t.pkg)
+	case t.appID != "" && !ascAppIDRe.MatchString(t.appID):
+		return apperr.Usage("--app-id %q is not a numeric App Store Connect app id", t.appID)
+	case t.bundleID != "" && !bundleIDRe.MatchString(t.bundleID):
+		return apperr.Usage("--bundle-id %q is not a bundle id (e.g. com.example.app)", t.bundleID)
+	}
+	return nil
+}
+
+// app builds the unregistered app the flags describe and notes when an id belongs to a registered alias.
+func (t reviewTarget) app() config.App {
+	app := config.App{Name: t.label(), PlayPackage: t.pkg, ASCAppID: t.appID}
+	for alias, a := range config.Apps {
+		if (t.pkg != "" && a.PlayPackage == t.pkg) || (t.appID != "" && a.ASCAppID == t.appID) {
+			note(fmt.Sprintf("%s is registered as alias %q; `appctl reviews list %s` is equivalent", t.label(), alias, alias))
+			break
+		}
+	}
+	setApp(t.label())
+	return app
+}
+
+// resolveBundleID fills ASCAppID from --bundle-id (one read-only ASC call).
+func (t reviewTarget) resolveBundleID(app *config.App) error {
+	if t.bundleID == "" || app.ASCAppID != "" {
+		return nil
+	}
+	info, err := newASCClient().FindAppByBundleID(t.bundleID)
+	if err != nil {
+		return err
+	}
+	if info == nil {
+		return apperr.Newf(apperr.CodeUnknownApp, "no App Store Connect app has bundle id %q in this account", t.bundleID)
+	}
+	app.ASCAppID = info.ID
+	return nil
+}
+
+// storeForTarget narrows --store to the stores the flags name: the default "both" with only --package
+// lists Google Play, with only --app-id/--bundle-id the App Store; asking for a store with no id is an error.
+func (t reviewTarget) storeForTarget(storeName string) (string, error) {
+	hasIOS, hasPlay := t.appID != "" || t.bundleID != "", t.pkg != ""
+	switch {
+	case wantsIOS(storeName) && !hasIOS && storeName != "both":
+		return "", apperr.Newf(apperr.CodeNoASCID, "--store %s needs --app-id or --bundle-id for an app not in the registry", storeName)
+	case wantsAndroid(storeName) && !hasPlay && storeName != "both":
+		return "", apperr.Newf(apperr.CodeNoPlayPackage, "--store %s needs --package for an app not in the registry", storeName)
+	case storeName == "both" && !hasIOS:
+		return "android", nil
+	case storeName == "both" && !hasPlay:
+		return "ios", nil
+	}
+	return storeName, nil
 }
 
 func newReviewsCmd() *cobra.Command {
@@ -56,8 +162,11 @@ func newReviewsCmd() *cobra.Command {
 
   appctl reviews <app>                    same as: appctl reviews list <app>
   appctl reviews list <app> [--unanswered --rating 1 --since 7d --territory USA]
+  appctl reviews list --package com.example.legacy        app not in the registry (also --app-id / --bundle-id)
   appctl reviews reply <app> --review ID --text "..." [--store apple|google] [--replace] [--yes]
-  appctl reviews reply-status <app> --review ID
+  appctl reviews reply-status <app> --review ID   (also --package / --app-id / --bundle-id)
+
+` + reviewTargetNote + ` Reply stays alias-only.
 
 Each review shows its id, rating, title, body, reviewer, date and whether the developer
 already responded. ` + resolutionCenterNote + `
@@ -68,27 +177,44 @@ RESULT SHAPE: with -o json, result is a bare JSON array of reviews (kept for com
 commands; count it with length, unanswered ones have hasResponse=false.`,
 		Example: `  appctl reviews venus --unanswered --rating 1
   appctl reviews list venus --since 7d -o json
+  appctl reviews list --package com.example.legacy -o json
   appctl reviews reply venus --review 00000000-0000 --text "Thanks, fixed in 2.1" --yes`,
-		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error { return runReviewsList(args[0], o) },
+		Args: cobra.ArbitraryArgs,
+		RunE: func(cmd *cobra.Command, args []string) error { return runReviewsList(args, o) },
 	}
 	addReviewListFlags(cmd, o)
 	lo := &reviewListOpts{}
 	list := &cobra.Command{
-		Use:   "list <app>",
+		Use:   "list [<app> | --package PKG | --app-id ID | --bundle-id BUNDLE]",
 		Short: "List reviews with ids and response state, filtered",
-		Args:  cobra.ExactArgs(1),
-		RunE:  func(cmd *cobra.Command, args []string) error { return runReviewsList(args[0], lo) },
+		Long:  "List reviews of a registered app, or of a legacy app by store id. " + reviewTargetNote,
+		Args:  cobra.ArbitraryArgs,
+		RunE:  func(cmd *cobra.Command, args []string) error { return runReviewsList(args, lo) },
 	}
 	addReviewListFlags(list, lo)
 	cmd.AddCommand(list, newReviewsReply(), newReviewsReplyStatus())
 	return cmd
 }
 
-func runReviewsList(appRef string, o *reviewListOpts) error {
+func runReviewsList(args []string, o *reviewListOpts) error {
+	if err := o.target.validate(args); err != nil {
+		return die(err)
+	}
 	storeName, err := normalizeStore(o.store)
 	if err != nil {
 		return die(err)
+	}
+	byID := o.target.set()
+	appRef := ""
+	if !byID {
+		appRef = args[0]
+	} else {
+		if err := noServer("reviews list --package/--app-id/--bundle-id"); err != nil {
+			return die(err)
+		}
+		if storeName, err = o.target.storeForTarget(storeName); err != nil {
+			return die(err)
+		}
 	}
 	if o.rating < 0 || o.rating > 5 {
 		return die(apperr.Usage("--rating must be 1-5"))
@@ -110,8 +236,15 @@ func runReviewsList(appRef string, o *reviewListOpts) error {
 			return die(err)
 		}
 	} else {
-		app, err := appByAlias(appRef)
-		if err != nil {
+		var app config.App
+		if byID {
+			app = o.target.app()
+			if wantsIOS(storeName) {
+				if err := o.target.resolveBundleID(&app); err != nil {
+					return die(err)
+				}
+			}
+		} else if app, err = appByAlias(appRef); err != nil {
 			return die(err)
 		}
 		if wantsIOS(storeName) {
@@ -125,7 +258,7 @@ func runReviewsList(appRef string, o *reviewListOpts) error {
 			switch {
 			case app.PlayPackage == "":
 				if storeName == "android" {
-					return die(apperr.Newf(apperr.CodeNoPlayPackage, "app %q has no Google Play package", appRef))
+					return die(apperr.Newf(apperr.CodeNoPlayPackage, "app %q has no Google Play package", orDefault(appRef, o.target.label())))
 				}
 			case o.territory != "" && storeName == "both":
 				warn("REVIEWS_TERRITORY_APPLE_ONLY", "--territory applies to the App Store only; Google Play reviews were skipped")
@@ -426,13 +559,21 @@ type reviewStatusResult struct {
 
 func newReviewsReplyStatus() *cobra.Command {
 	var review, storeFlag string
+	var target reviewTarget
 	cmd := &cobra.Command{
-		Use:   "reply-status <app> --review ID",
+		Use:   "reply-status [<app> | --package PKG | --app-id ID | --bundle-id BUNDLE] --review ID",
 		Short: "Response state of one review: NONE, PENDING_PUBLISH or PUBLISHED",
-		Args:  cobra.ExactArgs(1),
+		Long:  "Read-only. " + reviewTargetNote + " With only --package the store defaults to google.",
+		Args:  cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := target.validate(args); err != nil {
+				return die(err)
+			}
 			if err := noServer("reviews reply-status"); err != nil {
 				return die(err)
+			}
+			if target.set() && !cmd.Flags().Changed("store") && target.pkg != "" && target.appID == "" && target.bundleID == "" {
+				storeFlag = "google"
 			}
 			st, err := storeAlias(storeFlag)
 			if err != nil {
@@ -441,8 +582,21 @@ func newReviewsReplyStatus() *cobra.Command {
 			if review == "" {
 				return die(apperr.Usage("--review ID is required"))
 			}
-			alias, app, err := resolveAppRef(args[0])
-			if err != nil {
+			var alias string
+			var app config.App
+			if target.set() {
+				alias, app = target.label(), target.app()
+				switch {
+				case st == "google" && app.PlayPackage == "":
+					return die(apperr.Newf(apperr.CodeNoPlayPackage, "--store google needs --package for an app not in the registry"))
+				case st == "apple" && target.appID == "" && target.bundleID == "":
+					return die(apperr.Newf(apperr.CodeNoASCID, "--store apple needs --app-id or --bundle-id for an app not in the registry"))
+				case st == "apple":
+					if err := target.resolveBundleID(&app); err != nil {
+						return die(err)
+					}
+				}
+			} else if alias, app, err = resolveAppRef(args[0]); err != nil {
 				return die(err)
 			}
 			setStore(st)
@@ -489,5 +643,6 @@ func newReviewsReplyStatus() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&review, "review", "", "Review id")
 	cmd.Flags().StringVar(&storeFlag, "store", "apple", storeUsageOne("apple"))
+	addReviewTargetFlags(cmd, &target)
 	return cmd
 }

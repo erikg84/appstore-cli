@@ -5201,8 +5201,11 @@ List customer reviews, and reply to them.
 
   appctl reviews <app>                    same as: appctl reviews list <app>
   appctl reviews list <app> [--unanswered --rating 1 --since 7d --territory USA]
+  appctl reviews list --package com.example.legacy        app not in the registry (also --app-id / --bundle-id)
   appctl reviews reply <app> --review ID --text "..." [--store apple|google] [--replace] [--yes]
-  appctl reviews reply-status <app> --review ID
+  appctl reviews reply-status <app> --review ID   (also --package / --app-id / --bundle-id)
+
+Instead of <app>, a legacy app that is not in appctl's registry can be named by store id: --package (Google Play) and/or --app-id or --bundle-id (App Store). <app> and these flags are mutually exclusive. Reply stays alias-only.
 
 Each review shows its id, rating, title, body, reviewer, date and whether the developer
 already responded. App Review (Resolution Center) messages and rejection replies are NOT available in the public App Store Connect API: appctl cannot read or answer them (see `appctl errors ASC_RESOLUTION_CENTER_NOT_AVAILABLE`). Customer reviews on the store page are supported.
@@ -5221,7 +5224,10 @@ SUBCOMMANDS
   reply-status       Response state of one review: NONE, PENDING_PUBLISH or PUBLISHED
 
 FLAGS
+  --app-id                       string    App Store Connect numeric app id of an app not in the registry (instead of <app>)
+  --bundle-id                    string    App Store bundle id of an app not in the registry, resolved to its ASC app id (instead of <app>)
   --limit                        int       Maximum number of reviews to show (0 = all)
+  --package                      string    Google Play package of an app not in the registry (instead of <app>)
   --rating                       int       Only reviews with exactly this star rating (1-5)
   --since                        string    Only reviews newer than this (e.g. 7d, 2026-11-01)
   --store                        string    Store: apple|ios, google|android|play, or all|both (default both) (default both)
@@ -5255,6 +5261,7 @@ JSON OUTPUT (-o json: one envelope on stdout; command data is `result`)
 EXAMPLES
   appctl reviews venus --unanswered --rating 1
   appctl reviews list venus --since 7d -o json
+  appctl reviews list --package com.example.legacy -o json
   appctl reviews reply venus --review 00000000-0000 --text "Thanks, fixed in 2.1" --yes
   appctl reviews --no-such-flag
       # [FAILURE SCENARIO] fails USAGE_ERROR (exit 2); nothing was changed. Fix the flag; list them with: appctl reviews --help
@@ -5286,20 +5293,19 @@ SEE ALSO
 ```text
 appctl reviews list - List reviews with ids and response state, filtered
 
-Lists customer reviews of both stores (or --store) with id, rating, title, body, date and whether the developer already responded. App Review (Resolution Center) messages are not available through any public API.
-
-GOOGLE PLAY 7-DAY WINDOW: Google's reviews.list returns only reviews from roughly the last 7 days. Every listing that includes Google Play carries the warning PLAY_REVIEWS_7_DAY_WINDOW (with a next action); older Play reviews can only be read or answered in the Play Console web UI (Quality > Ratings and reviews). appctl does no browser automation.
-
-RESULT SHAPE (result_shape): result is a bare JSON array of review objects, kept for compatibility with existing consumers; there is no count/unanswered wrapper. Use the array length and hasResponse.
+List reviews of a registered app, or of a legacy app by store id. Instead of <app>, a legacy app that is not in appctl's registry can be named by store id: --package (Google Play) and/or --app-id or --bundle-id (App Store). <app> and these flags are mutually exclusive.
 
 WHEN TO USE
   Triage reviews after a release.
 
 USAGE
-  appctl reviews list <app> [flags]
+  appctl reviews list [<app> | --package PKG | --app-id ID | --bundle-id BUNDLE] [flags]
 
 FLAGS
+  --app-id                       string    App Store Connect numeric app id of an app not in the registry (instead of <app>)
+  --bundle-id                    string    App Store bundle id of an app not in the registry, resolved to its ASC app id (instead of <app>)
   --limit                        int       Maximum number of reviews to show (0 = all)
+  --package                      string    Google Play package of an app not in the registry (instead of <app>)
   --rating                       int       Only reviews with exactly this star rating (1-5)
   --since                        string    Only reviews newer than this (e.g. 7d, 2026-11-01)
   --store                        string    Store: apple|ios, google|android|play, or all|both (default both) (default both)
@@ -5333,8 +5339,12 @@ JSON OUTPUT (-o json: one envelope on stdout; command data is `result`)
 EXAMPLES
   appctl reviews list cabinet-doors --unanswered --rating 1
   appctl reviews list cabinet-doors --since 7d -o json
+  appctl reviews list --package com.example.legacy -o json
+      # a legacy app not in the registry (also --app-id / --bundle-id for the App Store)
   appctl reviews list nosuchapp
       # fails UNKNOWN_APP  [FAILURE SCENARIO]
+  appctl reviews list venus --package com.example.legacy
+      # fails USAGE: alias and --package are exclusive  [FAILURE SCENARIO]
 
 COMMON ERRORS
   UNKNOWN_APP                          exit 3  The app alias, Play package or App Store Connect id is not configured.
@@ -5354,7 +5364,7 @@ UNDO
   Nothing to undo.
 
 NOTES
-  Filters: --unanswered, --rating, --since, --territory (App Store only). Each review has id and hasResponse. result_shape: a bare JSON array (compat), not an object. Play lists carry warning PLAY_REVIEWS_7_DAY_WINDOW (Google returns ~7 days only). App Review (Resolution Center) messages and rejection replies are NOT available in the public App Store Connect API: appctl cannot read or answer them (see `appctl errors ASC_RESOLUTION_CENTER_NOT_AVAILABLE`). Customer reviews on the store page are supported.
+  Filters: --unanswered, --rating, --since, --territory (App Store only). Instead of <app>, a legacy app that is not in appctl's registry can be named by store id: --package (Google Play) and/or --app-id or --bundle-id (App Store). <app> and these flags are mutually exclusive. Each review has id and hasResponse. result_shape: a bare JSON array (compat), not an object. Play lists carry warning PLAY_REVIEWS_7_DAY_WINDOW (Google returns ~7 days only). App Review (Resolution Center) messages and rejection replies are NOT available in the public App Store Connect API: appctl cannot read or answer them (see `appctl errors ASC_RESOLUTION_CENTER_NOT_AVAILABLE`). Customer reviews on the store page are supported.
 
 SEE ALSO
   reviews reply
@@ -5460,15 +5470,18 @@ SEE ALSO
 ```text
 appctl reviews reply-status - Response state of one review: NONE, PENDING_PUBLISH or PUBLISHED
 
-Shows the response state of one review: NONE, PENDING_PUBLISH or PUBLISHED. Read-only.
+Read-only. Instead of <app>, a legacy app that is not in appctl's registry can be named by store id: --package (Google Play) and/or --app-id or --bundle-id (App Store). <app> and these flags are mutually exclusive. With only --package the store defaults to google.
 
 WHEN TO USE
   Check that a reply was published.
 
 USAGE
-  appctl reviews reply-status <app> --review ID [flags]
+  appctl reviews reply-status [<app> | --package PKG | --app-id ID | --bundle-id BUNDLE] --review ID [flags]
 
 FLAGS
+  --app-id                       string    App Store Connect numeric app id of an app not in the registry (instead of <app>)
+  --bundle-id                    string    App Store bundle id of an app not in the registry, resolved to its ASC app id (instead of <app>)
+  --package                      string    Google Play package of an app not in the registry (instead of <app>)
   --review                       string    Review id
   --store                        string    Store: apple|ios or google|android|play (default apple) (default apple)
 
@@ -5494,6 +5507,8 @@ JSON OUTPUT (-o json: one envelope on stdout; command data is `result`)
 EXAMPLES
   appctl reviews reply-status cabinet-doors --review 00000000-0000
   appctl reviews reply-status cabinet-doors --review 00000000-0000 -o json
+  appctl reviews reply-status --package com.example.legacy --review gp:AOq -o json
+      # legacy Play app, store defaults to google
   appctl reviews reply-status cabinet-doors --review nope
       # fails REVIEW_NOT_FOUND  [FAILURE SCENARIO]
 
@@ -5511,7 +5526,7 @@ UNDO
   Nothing to undo.
 
 NOTES
-  state is NONE, PENDING_PUBLISH or PUBLISHED. App Review (Resolution Center) messages and rejection replies are NOT available in the public App Store Connect API: appctl cannot read or answer them (see `appctl errors ASC_RESOLUTION_CENTER_NOT_AVAILABLE`). Customer reviews on the store page are supported.
+  state is NONE, PENDING_PUBLISH or PUBLISHED. Instead of <app>, a legacy app that is not in appctl's registry can be named by store id: --package (Google Play) and/or --app-id or --bundle-id (App Store). <app> and these flags are mutually exclusive. App Review (Resolution Center) messages and rejection replies are NOT available in the public App Store Connect API: appctl cannot read or answer them (see `appctl errors ASC_RESOLUTION_CENTER_NOT_AVAILABLE`). Customer reviews on the store page are supported.
 
 SEE ALSO
   reviews list
