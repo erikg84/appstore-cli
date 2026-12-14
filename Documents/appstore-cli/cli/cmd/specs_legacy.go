@@ -40,7 +40,7 @@ func init() {
 	rp("reports play acquisition", "Download Play acquisition statistics.")
 	rp("reports play crashes", "Download Play crash statistics.")
 	rp("reports play installs", "Download Play install statistics.")
-	regHelp("reviews list", helpSpec{Long: "Lists customer reviews of both stores (or --store) with id, rating, title, body, date and whether the developer already responded. App Review (Resolution Center) messages are not available through any public API.",
+	regHelp("reviews list", helpSpec{Long: "Lists customer reviews of both stores (or --store) with id, rating, title, body, date and whether the developer already responded. App Review (Resolution Center) messages are not available through any public API.\n\nGOOGLE PLAY 7-DAY WINDOW: Google's reviews.list returns only reviews from roughly the last 7 days. Every listing that includes Google Play carries the warning PLAY_REVIEWS_7_DAY_WINDOW (with a next action); older Play reviews can only be read or answered in the Play Console web UI (Quality > Ratings and reviews). appctl does no browser automation.\n\nRESULT SHAPE (result_shape): result is a bare JSON array of review objects, kept for compatibility with existing consumers; there is no count/unanswered wrapper. Use the array length and hasResponse.",
 		When:     "Triage reviews after a release.",
 		Examples: []helpEx{{Cmd: "appctl reviews list cabinet-doors --unanswered --rating 1"}, {Cmd: "appctl reviews list cabinet-doors --since 7d -o json"}, {Cmd: "appctl reviews list nosuchapp", Note: "fails UNKNOWN_APP", Fail: true}}, See: []string{"reviews reply", "guide reviews"}})
 	regHelp("reviews reply-status", helpSpec{Long: "Shows the response state of one review: NONE, PENDING_PUBLISH or PUBLISHED. Read-only.",

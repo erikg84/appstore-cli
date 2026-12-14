@@ -168,6 +168,8 @@ func usePlay(t *testing.T, tracks, trackGet string) *recorder {
 			io.WriteString(w, `{"versionCode":314}`)
 		case strings.HasSuffix(p, ":reply") && r.Method == "POST":
 			io.WriteString(w, `{"result":{"replyText":"Fixed in 2.1"}}`)
+		case r.Method == "GET" && strings.HasSuffix(p, "/reviews"):
+			io.WriteString(w, `{"reviews":[{"reviewId":"gp1","authorName":"z","comments":[{"userComment":{"starRating":1,"text":"bad"}}]}]}`)
 		case r.Method == "GET" && strings.Contains(p, "/reviews/"):
 			io.WriteString(w, `{"reviewId":"gp1","authorName":"z","comments":[{"userComment":{"starRating":1,"text":"bad"}}]}`)
 		case r.Method == "GET" && strings.HasSuffix(p, "/bundles"):

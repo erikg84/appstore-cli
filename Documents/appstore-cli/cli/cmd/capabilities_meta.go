@@ -57,7 +57,7 @@ var capSpecs = map[string]capSpec{
 		Errors: []string{apperr.CodeUnknownApp, apperr.CodeASCAuth401, apperr.CodePlayAuthFailed, apperr.CodePartialFailure},
 		Note:   "kind=live|pending|track. A failed store is a warning, not an abort (exit 7 when others succeeded)."},
 	"reviews list": {Net: true, AppArg: true, Modes: mRead, Result: []store.Review{}, Errors: []string{apperr.CodeUnknownApp, apperr.CodeASCAuth401, apperr.CodePlayAuthFailed},
-		Note: "Filters: --unanswered, --rating, --since, --territory (App Store only). Each review has id and hasResponse. " + resolutionCenterNote},
+		Note: "Filters: --unanswered, --rating, --since, --territory (App Store only). Each review has id and hasResponse. result_shape: a bare JSON array (compat), not an object. Play lists carry warning PLAY_REVIEWS_7_DAY_WINDOW (Google returns ~7 days only). " + resolutionCenterNote},
 	"reviews reply": {Mutating: true, NeedsYes: true, Net: true, Journal: true, AppArg: true, Modes: []string{"dry-run", "applied"}, Result: reviewReplyResult{},
 		Required:      []string{"review"},
 		Preconditions: []string{"the review id exists (appctl reviews list)", "text within the limit: google 350, apple 5970 characters (apple limit is a conservative local value)"},

@@ -25,6 +25,8 @@ const (
 	appleReplyLimit = 5970
 )
 
+const playReviewsWindowNote = "Google Play's reviews API returns only reviews from roughly the last 7 days, so this list is incomplete for older Play reviews; read or reply to older ones in the Play Console web UI (your app > Quality > Ratings and reviews > Reviews). appctl does not automate the browser."
+
 const resolutionCenterNote = "App Review (Resolution Center) messages and rejection replies are NOT available in the public App Store Connect API: appctl cannot read or answer them (see `appctl errors ASC_RESOLUTION_CENTER_NOT_AVAILABLE`). Customer reviews on the store page are supported."
 
 type reviewListOpts struct {
@@ -37,7 +39,7 @@ type reviewListOpts struct {
 }
 
 func addReviewListFlags(cmd *cobra.Command, o *reviewListOpts) {
-	cmd.Flags().StringVar(&o.store, "store", "both", "Platform to query: ios, android, or both")
+	cmd.Flags().StringVar(&o.store, "store", "both", storeUsage("both"))
 	cmd.Flags().IntVar(&o.limit, "limit", 0, "Maximum number of reviews to show (0 = all)")
 	cmd.Flags().BoolVar(&o.unanswered, "unanswered", false, "Only reviews without a developer response")
 	cmd.Flags().IntVar(&o.rating, "rating", 0, "Only reviews with exactly this star rating (1-5)")
@@ -58,7 +60,12 @@ func newReviewsCmd() *cobra.Command {
   appctl reviews reply-status <app> --review ID
 
 Each review shows its id, rating, title, body, reviewer, date and whether the developer
-already responded. ` + resolutionCenterNote,
+already responded. ` + resolutionCenterNote + `
+
+GOOGLE PLAY WINDOW: ` + playReviewsWindowNote + ` The warning PLAY_REVIEWS_7_DAY_WINDOW is added to every listing that includes Google Play.
+
+RESULT SHAPE: with -o json, result is a bare JSON array of reviews (kept for compatibility), unlike the object-shaped results of other
+commands; count it with length, unanswered ones have hasResponse=false.`,
 		Example: `  appctl reviews venus --unanswered --rating 1
   appctl reviews list venus --since 7d -o json
   appctl reviews reply venus --review 00000000-0000 --text "Thanks, fixed in 2.1" --yes`,
@@ -94,7 +101,9 @@ func runReviewsList(appRef string, o *reviewListOpts) error {
 		}
 	}
 	var reviews []store.Review
+	askedPlay := false
 	if serverAddr != "" {
+		askedPlay = wantsAndroid(storeName)
 		query := url.Values{}
 		query.Set("store", storeName)
 		if err := fetchServerJSON("/api/v1/apps/"+appRef+"/reviews", query, &reviews); err != nil {
@@ -121,6 +130,7 @@ func runReviewsList(appRef string, o *reviewListOpts) error {
 			case o.territory != "" && storeName == "both":
 				warn("REVIEWS_TERRITORY_APPLE_ONLY", "--territory applies to the App Store only; Google Play reviews were skipped")
 			default:
+				askedPlay = true
 				client, err := newPlayClient()
 				if err != nil {
 					return die(err)
@@ -132,6 +142,10 @@ func runReviewsList(appRef string, o *reviewListOpts) error {
 				reviews = append(reviews, pr...)
 			}
 		}
+	}
+	if askedPlay {
+		warnNext("PLAY_REVIEWS_7_DAY_WINDOW", playReviewsWindowNote,
+			apperr.NextAction{Command: "appctl help reviews", Why: "the Play Console web UI (Quality > Ratings and reviews) is the only way to see or reply to Play reviews older than ~7 days"})
 	}
 	var out []store.Review
 	for _, r := range reviews {
@@ -197,13 +211,14 @@ type reviewReplyResult struct {
 }
 
 func storeAlias(s string) (string, error) {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "", "apple", "ios", "app-store":
-		return "apple", nil
-	case "google", "android", "play":
-		return "google", nil
+	c, err := parseOneStore(s)
+	if err != nil {
+		return "", err
 	}
-	return "", apperr.Usage("invalid --store %q (expected apple or google)", s)
+	if c == "" {
+		return "apple", nil
+	}
+	return c, nil
 }
 
 func isStatus(err error, codes ...int) bool {
@@ -391,7 +406,7 @@ Dry run unless --yes. Journaled. ` + resolutionCenterNote,
 	cmd.Flags().StringVar(&review, "review", "", "Review id (from `appctl reviews list`)")
 	cmd.Flags().StringVar(&text, "text", "", "Reply text")
 	cmd.Flags().StringVar(&textFile, "text-file", "", "Read the reply text from this file")
-	cmd.Flags().StringVar(&storeFlag, "store", "apple", "apple or google")
+	cmd.Flags().StringVar(&storeFlag, "store", "apple", storeUsageOne("apple"))
 	cmd.Flags().BoolVar(&replace, "replace", false, "Replace an existing response (Apple: delete then re-create)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "Really send the reply (default: dry run)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Only report what would be sent")
@@ -473,6 +488,6 @@ func newReviewsReplyStatus() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&review, "review", "", "Review id")
-	cmd.Flags().StringVar(&storeFlag, "store", "apple", "apple or google")
+	cmd.Flags().StringVar(&storeFlag, "store", "apple", storeUsageOne("apple"))
 	return cmd
 }

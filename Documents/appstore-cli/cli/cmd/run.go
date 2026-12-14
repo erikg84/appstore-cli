@@ -71,6 +71,11 @@ func warn(code, message string) {
 	cur.warnings = append(cur.warnings, envelope.Warning{Code: code, Message: message})
 }
 
+// warnNext adds a warning that carries next actions (real appctl commands with the reason).
+func warnNext(code, message string, next ...apperr.NextAction) {
+	cur.warnings = append(cur.warnings, envelope.Warning{Code: code, Message: message, NextActions: next})
+}
+
 // note adds a free-text note to the journal record.
 func note(text string) { cur.notes = append(cur.notes, text) }
 
