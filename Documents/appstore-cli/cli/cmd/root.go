@@ -72,6 +72,7 @@ Using appctl as an AI agent:
 		newUsersCmd(),
 		newFirebaseCmd(),
 		newVitalsCmd(),
+		newListingCmd(),
 		newDiagCmd(),
 		newDiagnoseCmd(),
 		newHistoryCmd(),

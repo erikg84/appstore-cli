@@ -15,4 +15,9 @@ func init() {
 			{Cmd: "appctl vitals cabinet-doors --store ios --metric crash", Note: "fails USAGE_ERROR: crash is a Google metric", Fail: true}},
 		Errors: map[string]string{apperr.CodeVitalsUnavailable: "too few users or no data in the window: try more --days, or wait", apperr.CodeHumanActionRequired: "grant 'View app quality information (read-only)' in Play Console (help human-steps)"},
 		See:    []string{"firebase metrics", "history", "help vitals"}})
+	regHelp("listing show", helpSpec{When: "What do the stores show for the app: text, categories, screenshots, privacy URLs.",
+		Examples: []helpEx{{Cmd: "appctl listing show cabinet-doors"}, {Cmd: "appctl listing show cabinet-doors --store ios --locale en-US -o json"}, {Cmd: "appctl listing show cabinet-doors --store android --locale xx-XX", Note: "warns LOCALE_NOT_FOUND: the store has no such locale", Fail: true}},
+		See:      []string{"age-rating get", "onboard", "help new-app-onboarding"}})
+	regHelp("listing", helpSpec{Long: "Read-only views of what the stores show for an app: titles, descriptions, screenshots, categories and privacy URLs. appctl never changes a listing.",
+		Examples: []helpEx{{Cmd: "appctl listing show cabinet-doors"}, {Cmd: "appctl listing show cabinet-doors --store ios"}, {Cmd: "appctl listing show nosuchapp", Fail: true, Note: "fails UNKNOWN_APP"}}})
 }

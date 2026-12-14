@@ -84,6 +84,7 @@ var capSpecs = map[string]capSpec{
 	"firebase crashes":         rd(store.CrashReport{}, true, true, true, apperr.CodeFirebaseAuth, apperr.CodeCrashlytics, apperr.CodeFirebaseProjectUnmapped),
 	"firebase revenue":         rd(store.RevenueData{}, true, true, true, apperr.CodeUnknownApp, apperr.CodeFirebaseProjectUnmapped, apperr.CodeFirebaseAPI),
 	"vitals":                   {Net: true, AppArg: true, Partial: true, Modes: mRead, Result: vitalsResult{}, Errors: []string{apperr.CodeVitalsUnavailable, apperr.CodeHumanActionRequired, apperr.CodeUnknownApp, apperr.CodePlayAuthFailed, apperr.CodeASCAuth403}, Note: "Read-only: Play Developer Reporting API queries and App Store Connect perfPowerMetrics/diagnosticSignatures."},
+	"listing show":             {Net: true, AppArg: true, Partial: true, Modes: mRead, Result: listingResult{}, Errors: []string{apperr.CodeUnknownApp, apperr.CodePlayAuthFailed, apperr.CodeASCAuth403, apperr.CodeNoPlayPackage, apperr.CodeNoASCID}, Note: "Read-only; the Play read happens inside an edit that is deleted again. result.limitations lists what no API exposes."},
 	"firebase map":             rd(firebaseMapResult{}, false, false, false, apperr.CodeFirebaseProjectUnmapped, apperr.CodeFirebaseAuth),
 
 	"builds wait": {Net: true, AppArg: true, Journal: true, Modes: mRead, Result: buildWaitResult{},

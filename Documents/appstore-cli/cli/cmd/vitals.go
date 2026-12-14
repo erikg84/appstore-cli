@@ -43,7 +43,7 @@ type vitalsApple struct {
 	Signatures []asc.DiagnosticSignature `json:"diagnostic_signatures"`
 }
 
-type vitalsStatus struct {
+type storeStatus struct {
 	Store     string `json:"store"` // apple | google
 	Status    string `json:"status"`
 	ErrorCode string `json:"error_code,omitempty"`
@@ -54,7 +54,7 @@ type vitalsResult struct {
 	App    string         `json:"app"`
 	Google *vitalsPlay    `json:"google,omitempty"`
 	Apple  *vitalsApple   `json:"apple,omitempty"`
-	Stores []vitalsStatus `json:"stores"`
+	Stores []storeStatus `json:"stores"`
 }
 
 func playVitalsErr(pkg, metric string, err error) error {
@@ -134,7 +134,7 @@ No data (too few users, no build) is VITALS_UNAVAILABLE; a missing Play grant is
 				return die(apperr.Usage("--metric %s belongs to the other store; use --store %s", metric, map[bool]string{true: "ios", false: "android"}[isAppleMetric]))
 			}
 			setMode(envelope.ModeRead)
-			res := vitalsResult{App: args[0], Stores: []vitalsStatus{}}
+			res := vitalsResult{App: args[0], Stores: []storeStatus{}}
 			wantG, wantA := st == "google" || st == "all", st == "apple" || st == "all"
 			if wantG {
 				if app.PlayPackage == "" {
@@ -148,11 +148,11 @@ No data (too few users, no build) is VITALS_UNAVAILABLE; a missing Play grant is
 					}
 					p, err := loadPlayVitals(app.PlayPackage, m, days)
 					if err != nil {
-						res.Stores = append(res.Stores, vitalsFailure("google", err))
+						res.Stores = append(res.Stores, storeFailure("google", err))
 						rowFailed(err, "google", args[0])
 					} else {
 						res.Google = &p
-						res.Stores = append(res.Stores, vitalsStatus{Store: "google", Status: "ok"})
+						res.Stores = append(res.Stores, storeStatus{Store: "google", Status: "ok"})
 						rowOK()
 					}
 				}
@@ -169,11 +169,11 @@ No data (too few users, no build) is VITALS_UNAVAILABLE; a missing Play grant is
 					}
 					a, err := loadAppleVitals(app.ASCAppID, m)
 					if err != nil {
-						res.Stores = append(res.Stores, vitalsFailure("apple", err))
+						res.Stores = append(res.Stores, storeFailure("apple", err))
 						rowFailed(err, "apple", args[0])
 					} else {
 						res.Apple = &a
-						res.Stores = append(res.Stores, vitalsStatus{Store: "apple", Status: "ok"})
+						res.Stores = append(res.Stores, storeStatus{Store: "apple", Status: "ok"})
 						rowOK()
 					}
 				}
@@ -190,9 +190,9 @@ No data (too few users, no build) is VITALS_UNAVAILABLE; a missing Play grant is
 	return cmd
 }
 
-func vitalsFailure(store string, err error) vitalsStatus {
+func storeFailure(store string, err error) storeStatus {
 	e := apperr.Classify(err, store, nil)
-	return vitalsStatus{Store: store, Status: "error", ErrorCode: e.Code, Message: oneLine(e.Message, 300)}
+	return storeStatus{Store: store, Status: "error", ErrorCode: e.Code, Message: oneLine(e.Message, 300)}
 }
 
 func loadPlayVitals(pkg, metric string, days int) (vitalsPlay, error) {

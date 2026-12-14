@@ -94,6 +94,7 @@ var coverageMatrix = []covRow{
 	c("ANDROID", "Revenue and engagement from GA4 for one app", "appctl firebase revenue", "TestFirebasePerAppResolution"),
 	c("ANDROID", "Play vitals: crash, ANR, slow start, slow rendering, wakeups (Play Developer Reporting API)", "appctl vitals --metric crash", "TestVitalsPlayAndApple"),
 	c("IOS", "iOS performance metrics and diagnostic signatures (ASC perfPowerMetrics, diagnosticSignatures)", "appctl vitals --store ios", "TestVitalsPlayAndApple"),
+	c("BOTH", "Read the store listing (text, screenshots, categories, privacy URLs) without opening a console", "appctl listing show", "TestListingShowBothStores"),
 	c("BOTH", "Which hosts run which build, and which are behind main", "appctl self status --hosts", "TestSelfStatus"),
 	c("BOTH", "Long builds exceed tool timeouts: tracked background jobs, never pkill", "appctl jobs cancel", "TestJobs"),
 	c("BOTH", "Run a build/sign/release detached and collect it later", "appctl release run --detach", "TestJobs"),

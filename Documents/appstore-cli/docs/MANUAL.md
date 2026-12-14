@@ -2779,6 +2779,108 @@ SEE ALSO
   appctl help troubleshooting-index
 ```
 
+### appctl listing
+
+```text
+appctl listing - Read store listings (read-only)
+
+Read-only views of what the stores show for an app: titles, descriptions, screenshots, categories and privacy URLs. appctl never changes a listing.
+
+USAGE
+  appctl listing
+
+SUBCOMMANDS
+  show               Show the store listing: titles, descriptions, screenshots, categories, privacy URLs
+
+SEE ALSO
+  appctl capabilities --command "listing"
+  appctl help troubleshooting-index
+```
+
+### appctl listing show
+
+```text
+appctl listing show - Show the store listing: titles, descriptions, screenshots, categories, privacy URLs
+
+Reads the listing of one app from each store, read-only.
+
+GOOGLE (Publishing API, inside a short-lived edit that is deleted again): per language title, short and full description, video,
+image counts and URLs by type (icon, featureGraphic, phoneScreenshots, ...), default language and contact details.
+APPLE (App Store Connect): appInfo (state, primary and secondary category, and per locale name, subtitle, privacy policy and choices
+URLs) and the localizations of the editable version, or the live one when nothing is editable (description, keywords, promotional
+text, what's new, support and marketing URLs, screenshot sets with their counts).
+--locale limits both stores to one locale (Google: en-US, Apple: en-US). Not exposed by any API (result.limitations says so): Play data
+safety, privacy policy URL and store category, Apple App Privacy labels. Without --store both stores are read; one failing store is partial (exit 7).
+
+WHEN TO USE
+  What do the stores show for the app: text, categories, screenshots, privacy URLs.
+
+USAGE
+  appctl listing show <app> [flags]
+
+FLAGS
+  --locale                       string    Only this locale, e.g. en-US
+  --store                        string    Store: Store: apple|ios, google|android|play, or all|both (default both)
+
+EXIT CODES
+  0  ok           The command succeeded (verdict pass, or warn with only informational warnings).
+  1  failure      Generic or unclassified failure; read error.code and error.message.
+  2  usage        Bad flags, arguments or unsupported flag combination. Nothing was sent to a store.
+  3  not_found    Unknown app alias, missing App Store Connect id / Play package, or the target version/track does not exist.
+  4  auth         Credentials are missing, invalid, expired, or lack the role/permission.
+  5  precondition A state guard refused the action: version/build/track in the wrong state, missing metadata, signing problem...
+  6  upstream     Transient store/network problem (5xx, rate limit, timeout). Safe to retry with backoff.
+  7  partial      Some parts succeeded and some failed (e.g. one store of a multi-store read). verdict is warn; see warnings[].
+
+JSON OUTPUT (-o json: one envelope on stdout; command data is `result`)
+  result.app: string
+  result.locale: string (optional)
+  result.google: object (optional)
+  result.apple: object (optional)
+  result.stores: [object]
+  result.limitations: [string]
+
+EXAMPLES
+  appctl listing show cabinet-doors
+  appctl listing show cabinet-doors --store ios --locale en-US -o json
+  appctl listing show cabinet-doors --store android --locale xx-XX
+  appctl listing show cabinet-doors
+  appctl listing show cabinet-doors --store ios --locale en-US -o json
+  appctl listing show cabinet-doors --store android --locale xx-XX
+      # warns LOCALE_NOT_FOUND: the store has no such locale  [FAILURE SCENARIO]
+
+COMMON ERRORS
+  UNKNOWN_APP                          exit 3  The app alias, Play package or App Store Connect id is not configured.
+      fix: Use an alias from `appctl apps` (or a Play package / ASC id of a configured app).
+  PLAY_AUTH_FAILED                     exit 4  Google rejected the service-account credentials.
+      fix: Create/download a fresh key for the service account (a human action) and point PLAY_KEY_FILE at it.
+  ASC_AUTH_403                         exit 4  The App Store Connect key lacks the role/access for this request (403).
+      fix: Use a key with the needed role (reads: Developer; submit/delete/TestFlight management: App Manager or Admin; reports: Finance).
+  NO_PLAY_PACKAGE                      exit 3  The app has no Google Play package (iOS-only app).
+      fix: Use an app that exists on Google Play, or add its PlayPackage to core/config/config.go.
+  NO_ASC_ID                            exit 3  The app has no App Store Connect id (Android-only app).
+      fix: Use an app that exists on the App Store, or add its ASCAppID to core/config/config.go.
+  USAGE_ERROR                          exit 2  Bad flags, arguments or command.
+      fix: Correct the command line using `appctl capabilities --command "<command>"`.
+  (every code: appctl errors; guide: appctl help troubleshooting-index)
+
+SIDE EFFECTS
+  - None: read-only.
+
+UNDO
+  Nothing to undo.
+
+NOTES
+  Read-only; the Play read happens inside an edit that is deleted again. result.limitations lists what no API exposes.
+
+SEE ALSO
+  age-rating get
+  onboard
+  help new-app-onboarding
+  appctl capabilities --command "listing show"
+  appctl help troubleshooting-index
+```
+
 ### appctl onboard
 
 ```text
@@ -7995,7 +8097,7 @@ Exit codes: 0 ok, 1 failure, 2 usage, 3 not found, 4 auth, 5 precondition/human 
 
 Generated by `appctl docs --coverage` (also `appctl help coverage`). Every manual step of the Weekend Playbook 1.1.0 and Cabinet Doors 5.0.1 releases maps to an appctl command and a test; `TestCoverageAndFrictions` fails if a row points to a command, flag or test that does not exist.
 
-Rows: 79
+Rows: 80
 
 | Platform | Manual step | appctl | Test | Status |
 |---|---|---|---|---|
@@ -8069,6 +8171,7 @@ Rows: 79
 | ANDROID | Revenue and engagement from GA4 for one app | `appctl firebase revenue` | `TestFirebasePerAppResolution` | codified |
 | ANDROID | Play vitals: crash, ANR, slow start, slow rendering, wakeups (Play Developer Reporting API) | `appctl vitals --metric crash` | `TestVitalsPlayAndApple` | codified |
 | IOS | iOS performance metrics and diagnostic signatures (ASC perfPowerMetrics, diagnosticSignatures) | `appctl vitals --store ios` | `TestVitalsPlayAndApple` | codified |
+| BOTH | Read the store listing (text, screenshots, categories, privacy URLs) without opening a console | `appctl listing show` | `TestListingShowBothStores` | codified |
 | BOTH | Which hosts run which build, and which are behind main | `appctl self status --hosts` | `TestSelfStatus` | codified |
 | BOTH | Long builds exceed tool timeouts: tracked background jobs, never pkill | `appctl jobs cancel` | `TestJobs` | codified |
 | BOTH | Run a build/sign/release detached and collect it later | `appctl release run --detach` | `TestJobs` | codified |
