@@ -212,8 +212,15 @@ appctl stops (exit 5, error HUMAN_ACTION_REQUIRED, result.blocked and error.next
   ASC_AGREEMENT_REQUIRED    the Account Holder accepts the new agreement in App Store Connect
   RESOLUTION CENTER         replies to App Review are web-only (guide limitations)
   PLAY BULK REPORTS (GCS 403)   Play Console > Users and permissions > the service account > Account permissions > "View app information and
-                            download bulk reports (read-only)"; save and wait. Until then installs, acquisition, crash, earnings and sales
-                            reports fail with HUMAN_ACTION_REQUIRED; appctl diagnose --store google (check play.reports_bucket) names the grant.
+                            download bulk reports (read-only)"; save and wait (propagation can take up to 24 hours). Until then installs,
+                            acquisition and crash reports fail with HUMAN_ACTION_REQUIRED. A 403 that persists after the grant has two causes:
+                            not propagated yet (retry later), or a wrong bucket id: Play Console > Download reports > "Copy Cloud Storage URI",
+                            read gs://pubsite_prod_<id>/..., then export PLAY_REPORTS_BUCKET=pubsite_prod_<id> (appctl never guesses it).
+                            appctl diagnose --store google (check play.reports_bucket) shows the bucket id in use and where it came from.
+  PLAY FINANCIAL REPORTS    same screen, tick "View financial data, orders, and cancellation survey responses" (read-only); until then
+                            reports play earnings and sales fail with HUMAN_ACTION_REQUIRED naming that permission.
+  POLICY STATUS             Play Policy status and Apple Resolution Center have no API: appctl policy status <app> returns
+                            HUMAN_ACTION_REQUIRED with the console link.
   PLAY VITALS (403)         same screen, tick "View app quality information (read-only)"; until then appctl vitals --store android fails
                             with HUMAN_ACTION_REQUIRED.
 Then continue: appctl release resume <run-id> --yes (or the command named in result.blocked.resume_command).
@@ -3028,6 +3035,99 @@ SEE ALSO
   project init
   diagnose
   appctl capabilities --command "onboard"
+  appctl help troubleshooting-index
+```
+
+### appctl policy
+
+```text
+appctl policy - Store policy and App Review status (read-only)
+
+Read-only policy views. appctl never answers App Review or Play policy messages.
+
+USAGE
+  appctl policy
+
+SUBCOMMANDS
+  status             Policy and App Review status per store; says plainly where only a console shows it
+
+SEE ALSO
+  appctl capabilities --command "policy"
+  appctl help troubleshooting-index
+```
+
+### appctl policy status
+
+```text
+appctl policy status - Policy and App Review status per store; says plainly where only a console shows it
+
+Reports what can be known about policy and review problems of one app, read-only.
+
+APPLE: the Resolution Center (App Review messages) is not in the App Store Connect API. appctl derives what the API does show:
+versions in REJECTED, METADATA_REJECTED, INVALID_BINARY or DEVELOPER_REJECTED, and review submissions in UNRESOLVED_ISSUES. Any of them is
+status "attention" (the message itself is only in the console). No such signal is "clear": nothing known to the API.
+GOOGLE: no Google API exposes Policy status or the Policy issues inbox. The store always reports human_action_required with the console
+path (Play Console > Policy and programs > Policy status) and a link built from PLAY_DEVELOPER_ACCOUNT when it is set.
+
+When any store needs a human the command ends HUMAN_ACTION_REQUIRED (exit 5) with the full result attached, so a dashboard can show the
+signals and the console step together. --store ios alone with no rejection signal passes (exit 0).
+
+WHEN TO USE
+  Is a store asking the owner to fix something: Play policy issues, App Review rejections.
+
+USAGE
+  appctl policy status <app> [flags]
+
+FLAGS
+  --store                        string    Store: Store: apple|ios, google|android|play, or all|both (default both)
+
+EXIT CODES
+  0  ok           The command succeeded (verdict pass, or warn with only informational warnings).
+  1  failure      Generic or unclassified failure; read error.code and error.message.
+  2  usage        Bad flags, arguments or unsupported flag combination. Nothing was sent to a store.
+  3  not_found    Unknown app alias, missing App Store Connect id / Play package, or the target version/track does not exist.
+  4  auth         Credentials are missing, invalid, expired, or lack the role/permission.
+  5  precondition A state guard refused the action: version/build/track in the wrong state, missing metadata, signing problem...
+  6  upstream     Transient store/network problem (5xx, rate limit, timeout). Safe to retry with backoff.
+
+JSON OUTPUT (-o json: one envelope on stdout; command data is `result`)
+  result.app: string
+  result.stores: [object]
+
+EXAMPLES
+  appctl policy status cabinet-doors
+  appctl policy status cabinet-doors --store ios -o json
+  appctl policy status nosuchapp
+  appctl policy status cabinet-doors
+  appctl policy status cabinet-doors --store ios -o json
+  appctl policy status nosuchapp
+      # fails UNKNOWN_APP  [FAILURE SCENARIO]
+
+COMMON ERRORS
+  HUMAN_ACTION_REQUIRED                exit 5  The run is paused: only the human owner can do the next step.
+      fix: Do exactly the step in error.next_actions (a human, in the named session/host).
+  UNKNOWN_APP                          exit 3  The app alias, Play package or App Store Connect id is not configured.
+      fix: Use an alias from `appctl apps` (or a Play package / ASC id of a configured app).
+  ASC_AUTH_403                         exit 4  The App Store Connect key lacks the role/access for this request (403).
+      fix: Use a key with the needed role (reads: Developer; submit/delete/TestFlight management: App Manager or Admin; reports: Finance).
+  USAGE_ERROR                          exit 2  Bad flags, arguments or command.
+      fix: Correct the command line using `appctl capabilities --command "<command>"`.
+  (every code: appctl errors; guide: appctl help troubleshooting-index)
+
+SIDE EFFECTS
+  - None: read-only.
+
+UNDO
+  Nothing to undo.
+
+NOTES
+  Read-only. No Google API exposes policy status, so the Google store is always human_action_required; Apple status is derived from version and review-submission states.
+
+SEE ALSO
+  help human-steps
+  history
+  reviews list
+  appctl capabilities --command "policy status"
   appctl help troubleshooting-index
 ```
 
@@ -8183,7 +8283,7 @@ Exit codes: 0 ok, 1 failure, 2 usage, 3 not found, 4 auth, 5 precondition/human 
 
 Generated by `appctl docs --coverage` (also `appctl help coverage`). Every manual step of the Weekend Playbook 1.1.0 and Cabinet Doors 5.0.1 releases maps to an appctl command and a test; `TestCoverageAndFrictions` fails if a row points to a command, flag or test that does not exist.
 
-Rows: 82
+Rows: 84
 
 | Platform | Manual step | appctl | Test | Status |
 |---|---|---|---|---|
@@ -8260,6 +8360,8 @@ Rows: 82
 | BOTH | Read the store listing (text, screenshots, categories, privacy URLs) without opening a console | `appctl listing show` | `TestListingShowBothStores` | codified |
 | BOTH | Check the live version of an app that is not in the registry by package or bundle id | `appctl published --package` | `TestPublishedByPackageAndBundleID` | codified |
 | BOTH | List every app on both store accounts and which are missing from the registry | `appctl apps discover` | `TestAppsDiscover` | codified |
+| BOTH | Know whether a store asks the owner to fix a policy issue or App Review rejection | `appctl policy status` | `TestPolicyStatus` | codified |
+| ANDROID | Tell a not-yet-propagated Play reports grant from a wrong bucket id, and name the financial-reports permission | `appctl diagnose` | `TestPlayReportsBucketCausesAndFinancialPermission` | codified |
 | BOTH | Which hosts run which build, and which are behind main | `appctl self status --hosts` | `TestSelfStatus` | codified |
 | BOTH | Long builds exceed tool timeouts: tracked background jobs, never pkill | `appctl jobs cancel` | `TestJobs` | codified |
 | BOTH | Run a build/sign/release detached and collect it later | `appctl release run --detach` | `TestJobs` | codified |

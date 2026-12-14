@@ -20,7 +20,7 @@ func TestPlayReportsForbiddenIsHumanAction(t *testing.T) {
 		t.Fatalf("want HUMAN_ACTION_REQUIRED, got %v", err)
 	}
 	if !strings.Contains(e.Message, "View app information and download bulk reports") || len(e.NextActions) == 0 || e.NextActions[0].Command != "appctl diagnose --store google" {
-		t.Fatalf("the exact console step and next actions are required: %+v", e)
+		t.Fatalf("the exact console step: %+v", e)
 	}
 	if got := apperr.Classify(err, "google", nil); got.Code != apperr.CodeHumanActionRequired || got.ExitCode != apperr.ExitPrecondition {
 		t.Fatalf("classify: %s exit %d", got.Code, got.ExitCode)
@@ -41,6 +41,32 @@ func TestPlayReportsForbiddenIsHumanAction(t *testing.T) {
 	diagPlayReports = func(ctx context.Context) error { return nil }
 	if c := d.checkPlayReportsBucket(); c.Verdict != "pass" {
 		t.Fatalf("pass: %+v", c)
+	}
+}
+
+// G1 follow-up: the 403 names both causes (grant not propagated, wrong bucket id), never guesses a bucket,
+// and the financial reports name their own permission.
+func TestPlayReportsBucketCausesAndFinancialPermission(t *testing.T) {
+	gcs403 := &googleapi.Error{Code: 403, Message: "does not have storage.objects.list access to the Google Cloud Storage bucket. Permission may be denied, or it may not exist"}
+	t.Setenv("PLAY_REPORTS_BUCKET", "")
+	var e *apperr.Error
+	if !errors.As(playReportsErr(gcs403), &e) || !strings.Contains(e.Message, "24 hours") || !strings.Contains(e.Message, "Copy Cloud Storage URI") || !strings.Contains(e.Message, "built-in default") {
+		t.Fatalf("both causes: %+v", e)
+	}
+	t.Setenv("PLAY_REPORTS_BUCKET", "gs://pubsite_prod_123/stats")
+	if !errors.As(playReportsErr(gcs403), &e) || !strings.Contains(e.Message, "pubsite_prod_123 (from env PLAY_REPORTS_BUCKET)") {
+		t.Fatalf("configured bucket is shown: %+v", e)
+	}
+	if !errors.As(playFinancialErr(gcs403), &e) || !strings.Contains(e.Message, "View financial data, orders, and cancellation survey responses") || e.Code != apperr.CodeHumanActionRequired {
+		t.Fatalf("financial permission: %+v", e)
+	}
+	d := &diagnoser{ctx: context.Background(), byName: map[string]diagnoseCheck{}}
+	old := diagPlayReports
+	t.Cleanup(func() { diagPlayReports = old })
+	diagPlayReports = func(ctx context.Context) error { return gcs403 }
+	c := d.checkPlayReportsBucket()
+	if c.Evidence["bucket"] != "pubsite_prod_123" || c.Evidence["bucket_source"] != "env PLAY_REPORTS_BUCKET" || c.Evidence["possible_causes"] == nil {
+		t.Fatalf("diagnose evidence: %+v", c.Evidence)
 	}
 }
 

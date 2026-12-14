@@ -97,6 +97,8 @@ var coverageMatrix = []covRow{
 	c("BOTH", "Read the store listing (text, screenshots, categories, privacy URLs) without opening a console", "appctl listing show", "TestListingShowBothStores"),
 	c("BOTH", "Check the live version of an app that is not in the registry by package or bundle id", "appctl published --package", "TestPublishedByPackageAndBundleID"),
 	c("BOTH", "List every app on both store accounts and which are missing from the registry", "appctl apps discover", "TestAppsDiscover"),
+	c("BOTH", "Know whether a store asks the owner to fix a policy issue or App Review rejection", "appctl policy status", "TestPolicyStatus"),
+	c("ANDROID", "Tell a not-yet-propagated Play reports grant from a wrong bucket id, and name the financial-reports permission", "appctl diagnose", "TestPlayReportsBucketCausesAndFinancialPermission"),
 	c("BOTH", "Which hosts run which build, and which are behind main", "appctl self status --hosts", "TestSelfStatus"),
 	c("BOTH", "Long builds exceed tool timeouts: tracked background jobs, never pkill", "appctl jobs cancel", "TestJobs"),
 	c("BOTH", "Run a build/sign/release detached and collect it later", "appctl release run --detach", "TestJobs"),

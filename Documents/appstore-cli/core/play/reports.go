@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"path"
 	"strings"
 	"unicode/utf16"
@@ -15,7 +16,20 @@ import (
 	"google.golang.org/api/storage/v1"
 )
 
-const pubsiteBucket = "pubsite_prod_5992512819868906729"
+// defaultReportsBucket is the bucket id built into appctl. PLAY_REPORTS_BUCKET overrides it: the real id is shown in
+// Play Console > Download reports > "Copy Cloud Storage URI" (gs://pubsite_prod_<id>/...).
+const defaultReportsBucket = "pubsite_prod_5992512819868906729"
+
+// ReportsBucket returns the bucket id in use and where it came from ("env PLAY_REPORTS_BUCKET" or "built-in default").
+func ReportsBucket() (id, source string) {
+	if v := strings.TrimSpace(os.Getenv("PLAY_REPORTS_BUCKET")); v != "" {
+		v = strings.TrimPrefix(v, "gs://")
+		return strings.SplitN(v, "/", 2)[0], "env PLAY_REPORTS_BUCKET"
+	}
+	return defaultReportsBucket, "built-in default"
+}
+
+func pubsiteBucket() string { id, _ := ReportsBucket(); return id }
 
 // ReportFile describes a file available in the GCS pubsite bucket.
 type ReportFile struct {
@@ -35,7 +49,7 @@ func (c *Client) ListReportFiles(categoryPrefix string) ([]ReportFile, error) {
 
 	var files []ReportFile
 	prefix := categoryPrefix
-	call := gcs.Objects.List(pubsiteBucket).Prefix(prefix)
+	call := gcs.Objects.List(pubsiteBucket()).Prefix(prefix)
 	if err := call.Pages(context.Background(), func(page *storage.Objects) error {
 		if page == nil || len(page.Items) == 0 {
 			return nil
@@ -68,7 +82,7 @@ func (c *Client) DownloadReportCSV(objectPath string) ([][]string, error) {
 		return nil, err
 	}
 
-	resp, err := gcs.Objects.Get(pubsiteBucket, objectPath).Download()
+	resp, err := gcs.Objects.Get(pubsiteBucket(), objectPath).Download()
 	if err != nil {
 		return nil, fmt.Errorf("download %s: %w", objectPath, err)
 	}
@@ -371,6 +385,6 @@ func (c *Client) ProbeReportsBucket() error {
 	if err != nil {
 		return err
 	}
-	_, err = gcs.Objects.List(pubsiteBucket).MaxResults(1).Do()
+	_, err = gcs.Objects.List(pubsiteBucket()).MaxResults(1).Do()
 	return err
 }

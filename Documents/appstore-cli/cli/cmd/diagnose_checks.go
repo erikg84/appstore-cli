@@ -1328,9 +1328,11 @@ var diagPlayReports = func(ctx context.Context) error {
 func (d *diagnoser) checkPlayReportsBucket() diagnoseCheck {
 	if err := diagPlayReports(d.ctx); err != nil {
 		if herr := playReportsErr(err); herr != err {
+			bucketID, bucketSrc := play.ReportsBucket()
 			c := failCheck("the service account cannot list the Play bulk-reports bucket (GCS 403): installs, acquisition, crash, earnings and sales reports will fail", apperr.CodeHumanActionRequired,
-				"the service account lacks the Play Console permission \"View app information and download bulk reports (read-only)\", which grants storage.objects.list on the reports bucket",
-				"Human step: "+playReportsGrantStep, map[string]any{"missing_grant": "View app information and download bulk reports (read-only)", "gcs_permission": "storage.objects.list"},
+				"GCS answers 403 both when the service account lacks the Play Console permission \"View app information and download bulk reports (read-only)\" (storage.objects.list) or has not received it yet (up to 24 hours), and when the bucket id is wrong; appctl cannot tell which and never guesses a bucket id",
+				"Human step: "+playReportsGrantStep(), map[string]any{"missing_grant": "View app information and download bulk reports (read-only)", "gcs_permission": "storage.objects.list", "bucket": bucketID, "bucket_source": bucketSrc,
+					"possible_causes": []string{"grant not propagated yet (retry; up to 24 hours)", "wrong bucket id (Play Console > Download reports > Copy Cloud Storage URI, then export PLAY_REPORTS_BUCKET)"}},
 				act(asciiHelpHumanSteps, "the exact Play Console step"), act("appctl diagnose --store google", "re-check after the change"))
 			c.NetworkCall = true
 			return c
@@ -1339,7 +1341,8 @@ func (d *diagnoser) checkPlayReportsBucket() diagnoseCheck {
 		c.NetworkCall = true
 		return c
 	}
-	c := okCheck("the service account can list the Play bulk-reports bucket", map[string]any{"grant": "View app information and download bulk reports (read-only)"})
+	bid, bsrc := play.ReportsBucket()
+	c := okCheck("the service account can list the Play bulk-reports bucket", map[string]any{"grant": "View app information and download bulk reports (read-only)", "bucket": bid, "bucket_source": bsrc})
 	c.NetworkCall = true
 	return c
 }

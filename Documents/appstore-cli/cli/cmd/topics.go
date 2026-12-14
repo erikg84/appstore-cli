@@ -190,8 +190,15 @@ appctl stops (exit 5, error HUMAN_ACTION_REQUIRED, result.blocked and error.next
   ASC_AGREEMENT_REQUIRED    the Account Holder accepts the new agreement in App Store Connect
   RESOLUTION CENTER         replies to App Review are web-only (guide limitations)
   PLAY BULK REPORTS (GCS 403)   Play Console > Users and permissions > the service account > Account permissions > "View app information and
-                            download bulk reports (read-only)"; save and wait. Until then installs, acquisition, crash, earnings and sales
-                            reports fail with HUMAN_ACTION_REQUIRED; appctl diagnose --store google (check play.reports_bucket) names the grant.
+                            download bulk reports (read-only)"; save and wait (propagation can take up to 24 hours). Until then installs,
+                            acquisition and crash reports fail with HUMAN_ACTION_REQUIRED. A 403 that persists after the grant has two causes:
+                            not propagated yet (retry later), or a wrong bucket id: Play Console > Download reports > "Copy Cloud Storage URI",
+                            read gs://pubsite_prod_<id>/..., then export PLAY_REPORTS_BUCKET=pubsite_prod_<id> (appctl never guesses it).
+                            appctl diagnose --store google (check play.reports_bucket) shows the bucket id in use and where it came from.
+  PLAY FINANCIAL REPORTS    same screen, tick "View financial data, orders, and cancellation survey responses" (read-only); until then
+                            reports play earnings and sales fail with HUMAN_ACTION_REQUIRED naming that permission.
+  POLICY STATUS             Play Policy status and Apple Resolution Center have no API: appctl policy status <app> returns
+                            HUMAN_ACTION_REQUIRED with the console link.
   PLAY VITALS (403)         same screen, tick "View app quality information (read-only)"; until then appctl vitals --store android fails
                             with HUMAN_ACTION_REQUIRED.
 Then continue: appctl release resume <run-id> --yes (or the command named in result.blocked.resume_command).

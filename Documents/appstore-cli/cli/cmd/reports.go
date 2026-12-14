@@ -120,6 +120,9 @@ Use --category to filter to a specific report type. Available categories:
 			}
 			files, err := client.ListReportFiles(category)
 			if err != nil {
+				if strings.HasPrefix(category, "earnings") || strings.HasPrefix(category, "sales") {
+					return die(playFinancialErr(err))
+				}
 				return die(playReportsErr(err))
 			}
 			return render(files, func() {
@@ -157,7 +160,7 @@ Output is tab-separated CSV rows (header row first).`,
 			}
 			rows, err := client.DownloadEarnings(month)
 			if err != nil {
-				return die(playReportsErr(err))
+				return die(playFinancialErr(err))
 			}
 			return render(rows, func() {
 				for _, row := range rows {
@@ -190,7 +193,7 @@ Output is tab-separated CSV rows (header row first).`,
 			}
 			rows, err := client.DownloadSales(month)
 			if err != nil {
-				return die(playReportsErr(err))
+				return die(playFinancialErr(err))
 			}
 			return render(rows, func() {
 				for _, row := range rows {

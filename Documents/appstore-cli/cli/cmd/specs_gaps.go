@@ -24,4 +24,9 @@ func init() {
 		Examples: []helpEx{{Cmd: "appctl apps discover"}, {Cmd: "appctl apps discover --store ios -o json"}, {Cmd: "appctl apps discover --store android", Note: "Play lists only what the service account can see"},
 			{Cmd: "appctl apps discover --store windows", Note: "fails USAGE_ERROR with the accepted store values", Fail: true}},
 		See: []string{"apps", "published", "onboard"}})
+	regHelp("policy status", helpSpec{When: "Is a store asking the owner to fix something: Play policy issues, App Review rejections.",
+		Examples: []helpEx{{Cmd: "appctl policy status cabinet-doors"}, {Cmd: "appctl policy status cabinet-doors --store ios -o json"}, {Cmd: "appctl policy status nosuchapp", Note: "fails UNKNOWN_APP", Fail: true}},
+		See:      []string{"help human-steps", "history", "reviews list"}})
+	regHelp("policy", helpSpec{Long: "Read-only policy views. appctl never answers App Review or Play policy messages.",
+		Examples: []helpEx{{Cmd: "appctl policy status cabinet-doors"}, {Cmd: "appctl policy status cabinet-doors --store ios"}, {Cmd: "appctl policy status nosuchapp", Fail: true, Note: "fails UNKNOWN_APP"}}})
 }
