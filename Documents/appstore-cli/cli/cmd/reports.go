@@ -120,7 +120,7 @@ Use --category to filter to a specific report type. Available categories:
 			}
 			files, err := client.ListReportFiles(category)
 			if err != nil {
-				return die(err)
+				return die(playReportsErr(err))
 			}
 			return render(files, func() {
 				if !noHeader {
@@ -157,7 +157,7 @@ Output is tab-separated CSV rows (header row first).`,
 			}
 			rows, err := client.DownloadEarnings(month)
 			if err != nil {
-				return die(err)
+				return die(playReportsErr(err))
 			}
 			return render(rows, func() {
 				for _, row := range rows {
@@ -190,7 +190,7 @@ Output is tab-separated CSV rows (header row first).`,
 			}
 			rows, err := client.DownloadSales(month)
 			if err != nil {
-				return die(err)
+				return die(playReportsErr(err))
 			}
 			return render(rows, func() {
 				for _, row := range rows {
@@ -233,7 +233,7 @@ Output is tab-separated CSV rows (header row first).`,
 				}
 				rows, err := client.DownloadInstallStats(app.PlayPackage, month, installsBreakdown)
 				if err != nil {
-					return die(err)
+					return die(playReportsErr(err))
 				}
 				stats = store.ParseInstallStats(rows, "android", args[0])
 			}
@@ -282,7 +282,7 @@ Output is tab-separated CSV rows (header row first).`,
 				}
 				rows, err := client.DownloadCrashStats(app.PlayPackage, month, crashesBreakdown)
 				if err != nil {
-					return die(err)
+					return die(playReportsErr(err))
 				}
 				stats = store.ParseCrashStats(rows, "android", args[0])
 			}
@@ -331,7 +331,7 @@ Output is tab-separated CSV rows (header row first).`,
 				}
 				rows, err = client.DownloadAcquisitionStats(app.PlayPackage, month, acquisitionType)
 				if err != nil {
-					return die(err)
+					return die(playReportsErr(err))
 				}
 			}
 			return render(rows, func() {

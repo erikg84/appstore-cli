@@ -211,6 +211,9 @@ appctl stops (exit 5, error HUMAN_ACTION_REQUIRED, result.blocked and error.next
   NO DISTRIBUTION CERT/PROFILE   a human installs or creates it (the account caps Distribution certs at 3)
   ASC_AGREEMENT_REQUIRED    the Account Holder accepts the new agreement in App Store Connect
   RESOLUTION CENTER         replies to App Review are web-only (guide limitations)
+  PLAY BULK REPORTS (GCS 403)   Play Console > Users and permissions > the service account > Account permissions > "View app information and
+                            download bulk reports (read-only)"; save and wait. Until then installs, acquisition, crash, earnings and sales
+                            reports fail with HUMAN_ACTION_REQUIRED; appctl diagnose --store google (check play.reports_bucket) names the grant.
 Then continue: appctl release resume <run-id> --yes (or the command named in result.blocked.resume_command).
 ```
 
@@ -5023,7 +5026,7 @@ SEE ALSO
 ```text
 appctl self creds status - Per host: which credential variables resolve, key file modes, and whether live auth works (names and booleans only)
 
-Read-only. For each host: whether ASC_KEY_FILE, ASC_KEY_ID, ASC_ISSUER_ID, the optional ASC_ANALYTICS_* variables and PLAY_KEY_FILE resolve in a login shell, whether each key file exists and has safe permissions (600; Windows: directory restricted to the user), whether the env file is wired into the login shells, and the credential checks of "appctl diagnose" run on the host (ASC JWT accepted, Google OAuth token obtained). Prints names, modes and booleans only, never values.
+Read-only. Without --hosts it checks this host in place. For each host: whether ASC_KEY_FILE, ASC_KEY_ID, ASC_ISSUER_ID, the optional ASC_ANALYTICS_* variables and PLAY_KEY_FILE resolve in a login shell, whether each key file exists and has safe permissions (600; Windows: directory restricted to the user), whether the env file is wired into the login shells, and the credential checks of "appctl diagnose" run on the host (ASC JWT accepted, Google OAuth token obtained). Prints names, modes and booleans only, never values.
 
 WHEN TO USE
   Before pushing credentials, or when an agent on another host cannot authenticate.
@@ -5054,6 +5057,7 @@ JSON OUTPUT (-o json: one envelope on stdout; command data is `result`)
   result.note: string (optional)
 
 EXAMPLES
+  appctl self creds status
   appctl self creds status --hosts all
   appctl self creds status --host mac-studio --only apple -o json
   appctl self creds status --hosts deadhost
@@ -7897,4 +7901,5 @@ Rows: 75
 | 19 | Windows install on blackpicollo failed with only 'verify-help ... status 4': the new exe was blocked by Smart App Control and the verify output was thrown away | the install script logs STEP=<name> RC=<errorlevel> for every step, keeps the verify output, retries transient locks, restores the previous copy and reports a policy block as such; plan and status read the Smart App Control state (reg query, no admin needed), warn before any install and list the human options (sign with a trusted CA, or the owner turns Smart App Control off); blocked hosts are listed in result.blocked_hosts, not offered as rollout targets | `appctl self install` | `TestSelfWindowsPolicyBlockAndDiagnostics` |
 | 20 | creds push to mac-studio failed its sha256 check although the copy was fine: sha256sum there is /sbin/sha256sum, not GNU coreutils, and its output was not a bare digest | hashing on the host tries shasum -a 256, sha256sum, openssl dgst -sha256 and sha256 in order and accepts the first output that contains a 64-hex digest in any format (hash  file, SHA256 (file) = hash, spaced certutil); if none does the push fails naming the tools tried and removes the copy | `appctl self creds push` | `TestCredsHashToolFormats` |
 | 21 | creds push still failed its sha256 check on mac-studio after the tool fix: the runner redacts every captured line and blanked the 64-hex digest the script echoed, so the comparison never saw a digest (same class as the 40-hex commit ids); tests passed because the fakes skipped redaction | digests are compared ON the host (the expected value goes into the script, it is not a secret) and only SHA_OK/SHA_BAD/NOHASH come back, on POSIX and Windows (certutil compare inside the .cmd); no long token is parsed from captured output anywhere (commit ids are 12 chars); the fleet and creds fakes now apply redact.Text to captured output so this class fails in tests | `appctl self creds push` | `TestCapturedOutputTokensSurviveRedaction` |
+| 22 | Play installs, acquisition, crash, earnings and sales reports failed with an opaque GCS 403 (UPSTREAM_REJECTED): the service account lacks the Play Console grant 'View app information and download bulk reports' | every Play report command maps the bucket 403/401 to HUMAN_ACTION_REQUIRED with the exact console step and next actions; appctl diagnose --store google has a play.reports_bucket check that names the missing grant (storage.objects.list); the step is in help human-steps | `appctl reports play files` | `TestPlayReportsForbiddenIsHumanAction` |
 

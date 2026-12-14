@@ -127,7 +127,7 @@ func loadInstallStats(app config.App, alias, storeName, yearMonth, breakdown str
 			}
 			rows, err := client.DownloadInstallStats(app.PlayPackage, yearMonth, breakdown)
 			if err != nil {
-				return nil, err
+				return nil, playReportsErr(err)
 			}
 			stats = append(stats, store.ParseInstallStats(rows, "android", alias)...)
 		}

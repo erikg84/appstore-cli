@@ -1,0 +1,84 @@
+package cmd
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"google.golang.org/api/googleapi"
+
+	"github.com/dallaslabs/appctl/core/apperr"
+)
+
+// G1: a GCS 403 on the Play bulk-reports bucket is a human step, not UPSTREAM_REJECTED.
+func TestPlayReportsForbiddenIsHumanAction(t *testing.T) {
+	gcs403 := &googleapi.Error{Code: 403, Message: "sa@x.iam.gserviceaccount.com does not have storage.objects.list access to the Google Cloud Storage bucket."}
+	err := playReportsErr(gcs403)
+	var e *apperr.Error
+	if !errors.As(err, &e) || e.Code != apperr.CodeHumanActionRequired {
+		t.Fatalf("want HUMAN_ACTION_REQUIRED, got %v", err)
+	}
+	if !strings.Contains(e.Message, "View app information and download bulk reports") || len(e.NextActions) == 0 || e.NextActions[0].Command != "appctl diagnose --store google" {
+		t.Fatalf("the exact console step and next actions are required: %+v", e)
+	}
+	if got := apperr.Classify(err, "google", nil); got.Code != apperr.CodeHumanActionRequired || got.ExitCode != apperr.ExitPrecondition {
+		t.Fatalf("classify: %s exit %d", got.Code, got.ExitCode)
+	}
+	other := errors.New("dial tcp: i/o timeout")
+	if playReportsErr(other) != other || playReportsErr(nil) != nil {
+		t.Fatal("other errors pass through")
+	}
+
+	old := diagPlayReports
+	t.Cleanup(func() { diagPlayReports = old })
+	diagPlayReports = func(ctx context.Context) error { return gcs403 }
+	d := &diagnoser{ctx: context.Background(), byName: map[string]diagnoseCheck{}}
+	c := d.checkPlayReportsBucket()
+	if c.Verdict != "fail" || c.ErrorCode != apperr.CodeHumanActionRequired || !strings.Contains(c.Fix, "View app information and download bulk reports") || c.Evidence["gcs_permission"] != "storage.objects.list" {
+		t.Fatalf("diagnose must name the missing grant: %+v", c)
+	}
+	diagPlayReports = func(ctx context.Context) error { return nil }
+	if c := d.checkPlayReportsBucket(); c.Verdict != "pass" {
+		t.Fatalf("pass: %+v", c)
+	}
+}
+
+// G9: bundletool is reported, not required.
+func TestBundletoolIsReported(t *testing.T) {
+	old := lookPath
+	t.Cleanup(func() { lookPath = old })
+	lookPath = func(string) (string, error) { return "", errors.New("not found") }
+	d := &diagnoser{ctx: context.Background()}
+	if c := d.checkBundletool(); c.Verdict != "warn" || !strings.Contains(c.Fix, "brew install bundletool") || c.Evidence["bundletool"] != false {
+		t.Fatalf("missing: %+v", c)
+	}
+	lookPath = func(string) (string, error) { return "/opt/homebrew/bin/bundletool", nil }
+	if c := d.checkBundletool(); c.Verdict != "pass" || c.Evidence["bundletool"] != true {
+		t.Fatalf("present: %+v", c)
+	}
+}
+
+// G12: status without --hosts checks this host in place.
+func TestSelfCredsStatusDefaultsToLocalHost(t *testing.T) {
+	newFixture(t)
+	useCredsSource(t)
+	cf := useCredFleet(t, map[string]*credHost{"local": {kind: "linux", env: map[string]bool{"ASC_KEY_FILE": true}, wired: true}})
+	env, code := runJSON(t, "self", "creds", "status")
+	if code != 0 || env["mode"] != "read" {
+		t.Fatalf("status without --hosts: %d %v", code, env["error"])
+	}
+	hs := credHostsByAlias(resultOf(t, env))
+	if len(hs) != 1 {
+		t.Fatalf("exactly the local host: %v", mustJSON(hs))
+	}
+	for _, c := range cf.log {
+		if strings.HasPrefix(c, "ssh") {
+			t.Fatalf("the local host must not be reached over ssh: %s", c)
+		}
+	}
+	// push and remove still demand --hosts
+	if _, code := runJSON(t, "self", "creds", "push"); code != 2 {
+		t.Fatalf("push without --hosts must be a usage error, exit %d", code)
+	}
+}

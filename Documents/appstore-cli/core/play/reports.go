@@ -363,3 +363,14 @@ func firstNonEmpty(values ...string) string {
 type tokenSourceHolder struct {
 	ts oauth2.TokenSource
 }
+
+// ProbeReportsBucket lists at most one object of the Play bulk-reports bucket. It is the cheapest read that
+// needs the "View app information and download bulk reports" permission, so a 403 here names the missing grant.
+func (c *Client) ProbeReportsBucket() error {
+	gcs, err := c.gcsService()
+	if err != nil {
+		return err
+	}
+	_, err = gcs.Objects.List(pubsiteBucket).MaxResults(1).Do()
+	return err
+}

@@ -521,6 +521,9 @@ type credsOpts struct {
 
 func credsStatusOne(ctx context.Context, host string, items []credItem) credsHost {
 	h := credsHost{Host: host}
+	if host == "local" {
+		h.Host = config.HostAlias()
+	}
 	goos, goarch, err := detectPlatform(ctx, host)
 	if err != nil {
 		h.Status, h.Detail = "unreachable", oneLine(err.Error(), 300)
@@ -712,6 +715,9 @@ func localCredsVars(items []credItem) []credsVar {
 }
 
 func runCreds(kind string, hosts []string, only string, yes, dryRun bool) error {
+	if len(hosts) == 0 && kind == "status" {
+		hosts = []string{"local"} // G12: no --hosts means this host, checked in place (no ssh to itself)
+	}
 	if len(hosts) == 0 {
 		return die(apperr.Usage("pass --hosts a,b (or --hosts all: %s)", strings.Join(fleetHosts, ", ")))
 	}
@@ -816,8 +822,8 @@ func newCredsCmd() *cobra.Command {
 	}
 	cmd.AddCommand(
 		mk("status", "Per host: which credential variables resolve, key file modes, and whether live auth works (names and booleans only)",
-			`Read-only. For each host: whether ASC_KEY_FILE, ASC_KEY_ID, ASC_ISSUER_ID, the optional ASC_ANALYTICS_* variables and PLAY_KEY_FILE resolve in a login shell, whether each key file exists and has safe permissions (600; Windows: directory restricted to the user), whether the env file is wired into the login shells, and the credential checks of "appctl diagnose" run on the host (ASC JWT accepted, Google OAuth token obtained). Prints names, modes and booleans only, never values.`,
-			"  appctl self creds status --hosts all\n  appctl self creds status --host mac-studio --only apple -o json\n  appctl self creds status --hosts deadhost   # unreachable hosts are reported per host"),
+			`Read-only. Without --hosts it checks this host in place. For each host: whether ASC_KEY_FILE, ASC_KEY_ID, ASC_ISSUER_ID, the optional ASC_ANALYTICS_* variables and PLAY_KEY_FILE resolve in a login shell, whether each key file exists and has safe permissions (600; Windows: directory restricted to the user), whether the env file is wired into the login shells, and the credential checks of "appctl diagnose" run on the host (ASC JWT accepted, Google OAuth token obtained). Prints names, modes and booleans only, never values.`,
+			"  appctl self creds status\n  appctl self creds status --hosts all\n  appctl self creds status --host mac-studio --only apple -o json\n  appctl self creds status --hosts deadhost   # unreachable hosts are reported per host"),
 		mk("push", "Copy the publishing keys to hosts and wire them into the login shells (plan unless --yes)",
 			`Copies the .p8 key(s) and the Play service-account JSON to ~/.config/appctl/keys (mode 700, files 600; Windows: %USERPROFILE%\.config\appctl\keys restricted with icacls), compares sha256 after the copy, writes ~/.config/appctl/env (mode 600; Windows: env-<store>.cmd + env.cmd and setx for the pushed names) and wires it idempotently into ~/.zshenv, ~/.profile and ~/.bash_profile (marker "# appctl-creds", backups <file>.bak-pre-appctl-creds). Then runs the credential checks of appctl diagnose on the host. Unreachable hosts are refused before anything is changed. Source: this host's environment/credential files; keystores and signing passwords are never copied. Journaled with host names only. Without --yes only the plan (with the exact files) is printed. See: appctl help credentials.`,
 			"  appctl self creds push --hosts mac-studio\n  appctl self creds push --hosts mac-studio,dualrig --only apple --yes\n  appctl self creds push --hosts deadhost --yes   # refused: unreachable"),

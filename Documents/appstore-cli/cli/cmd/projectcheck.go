@@ -161,6 +161,11 @@ func runProjectChecks(alias string, app config.App, probe bool) projectCheckResu
 		} else {
 			pass("android.gradlew", "gradlew present", nil)
 		}
+		if _, err := lookPath("bundletool"); err != nil {
+			warnc("android.bundletool", "bundletool is not installed (AAB inspection and APK size estimates are unavailable)", "brew install bundletool")
+		} else {
+			pass("android.bundletool", "bundletool found on PATH", map[string]any{"bundletool": true})
+		}
 		if sdk := androidSDK(repo); sdk == "" {
 			warnc("android.sdk", "no Android SDK found (ANDROID_HOME, ANDROID_SDK_ROOT or sdk.dir in local.properties)", "export ANDROID_HOME=~/Library/Android/sdk  (appctl build writes local.properties for you)")
 		} else {

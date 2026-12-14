@@ -113,6 +113,12 @@ func useCredFleet(t *testing.T, hosts map[string]*credHost) *credFleet {
 			}
 			h.files[parts[1]] = body
 			return procResult{}, nil
+		case "bash":
+			h := cf.hosts["local"]
+			if h == nil || len(s.Args) == 0 || s.Args[0] != "-s" {
+				return procResult{}, nil
+			}
+			return cf.posix(h, s.Stdin)
 		case "ssh":
 			host, cmd := s.Args[len(s.Args)-2], s.Args[len(s.Args)-1]
 			h := cf.hosts[host]

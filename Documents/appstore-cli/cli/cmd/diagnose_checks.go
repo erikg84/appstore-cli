@@ -1,9 +1,11 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -42,6 +44,7 @@ var diagnoseChecks = []checkSpec{
 	{name: "apple.profiles", group: "apple", scope: "apple", needs: []string{"credentials.asc_auth"}, fn: (*diagnoser).checkProfiles},
 	{name: "asc.agreements", group: "apple", scope: "apple", fn: (*diagnoser).checkAgreements},
 
+	{name: "play.reports_bucket", group: "google", scope: "google", needs: []string{"credentials.play_auth"}, fn: (*diagnoser).checkPlayReportsBucket},
 	{name: "play.tracks", group: "google", scope: "google", needsApp: true, needs: []string{"play.access"}, fn: (*diagnoser).checkPlayTracks},
 	{name: "play.rollouts", group: "google", scope: "google", needsApp: true, needs: []string{"play.access"}, fn: (*diagnoser).checkPlayRollouts},
 	{name: "play.version_codes", group: "google", scope: "google", needsApp: true, needs: []string{"play.access"}, fn: (*diagnoser).checkPlayVersionCodes},
@@ -54,6 +57,7 @@ var diagnoseChecks = []checkSpec{
 	{name: "ipa.profile", group: "artifacts", scope: "apple", fn: (*diagnoser).checkIPAProfile},
 	{name: "ipa.signer", group: "artifacts", scope: "apple", deep: true, fn: (*diagnoser).checkIPASigner},
 
+	{name: "local.bundletool", group: "local", scope: "google", fn: (*diagnoser).checkBundletool},
 	{name: "local.tools", group: "local", scope: "apple", fn: (*diagnoser).checkLocalTools},
 	{name: "local.identities", group: "local", scope: "apple", fn: (*diagnoser).checkLocalIdentities},
 	{name: "local.keychain", group: "local", scope: "apple", fn: (*diagnoser).checkLocalKeychain},
@@ -1310,4 +1314,44 @@ func diffStrings(all, remove []string) []string {
 		}
 	}
 	return out
+}
+
+// diagPlayReports probes the Play bulk-reports bucket; tests replace it.
+var diagPlayReports = func(ctx context.Context) error {
+	c, err := playReportClient()
+	if err != nil {
+		return err
+	}
+	return c.ProbeReportsBucket()
+}
+
+func (d *diagnoser) checkPlayReportsBucket() diagnoseCheck {
+	if err := diagPlayReports(d.ctx); err != nil {
+		if herr := playReportsErr(err); herr != err {
+			c := failCheck("the service account cannot list the Play bulk-reports bucket (GCS 403): installs, acquisition, crash, earnings and sales reports will fail", apperr.CodeHumanActionRequired,
+				"the service account lacks the Play Console permission \"View app information and download bulk reports (read-only)\", which grants storage.objects.list on the reports bucket",
+				"Human step: "+playReportsGrantStep, map[string]any{"missing_grant": "View app information and download bulk reports (read-only)", "gcs_permission": "storage.objects.list"},
+				act(asciiHelpHumanSteps, "the exact Play Console step"), act("appctl diagnose --store google", "re-check after the change"))
+			c.NetworkCall = true
+			return c
+		}
+		c := d.fromErr(err, "google", "list the Play bulk-reports bucket")
+		c.NetworkCall = true
+		return c
+	}
+	c := okCheck("the service account can list the Play bulk-reports bucket", map[string]any{"grant": "View app information and download bulk reports (read-only)"})
+	c.NetworkCall = true
+	return c
+}
+
+// lookPath is a seam for tool discovery.
+var lookPath = exec.LookPath
+
+func (d *diagnoser) checkBundletool() diagnoseCheck {
+	p, err := lookPath("bundletool")
+	if err != nil {
+		return warnCheck("bundletool is not installed: AAB inspection and APK size estimates are unavailable", "bundletool is not on PATH", "brew install bundletool (macOS) or download bundletool.jar and put a bundletool wrapper on PATH",
+			map[string]any{"bundletool": false}, act("appctl project check <app>", "per-app profile checks, including bundletool"))
+	}
+	return okCheck("bundletool found: "+filepath.Base(p), map[string]any{"bundletool": true})
 }
