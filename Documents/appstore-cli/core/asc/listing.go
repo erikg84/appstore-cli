@@ -188,3 +188,65 @@ func (c *Client) ReadListing(appID, locale string) (*ListingInfo, error) {
 	}
 	return info, nil
 }
+
+// DiscoverApps lists every app of the account (all pages, read-only).
+func (c *Client) DiscoverApps() ([]AppInfo, error) {
+	var out []AppInfo
+	cursor := ""
+	for page := 0; page < 50; page++ {
+		q := url.Values{"limit": {"200"}}
+		if cursor != "" {
+			q.Set("cursor", cursor)
+		}
+		var doc struct {
+			Data []struct {
+				ID         string `json:"id"`
+				Attributes struct {
+					Name     string `json:"name"`
+					BundleID string `json:"bundleId"`
+					SKU      string `json:"sku"`
+				} `json:"attributes"`
+			} `json:"data"`
+			Links struct {
+				Next string `json:"next"`
+			} `json:"links"`
+		}
+		if err := c.getJSON("/v1/apps", q, &doc); err != nil {
+			return nil, err
+		}
+		for _, d := range doc.Data {
+			out = append(out, AppInfo{ID: d.ID, Name: d.Attributes.Name, BundleID: d.Attributes.BundleID, SKU: d.Attributes.SKU})
+		}
+		if doc.Links.Next == "" {
+			break
+		}
+		u, err := url.Parse(doc.Links.Next)
+		if err != nil || u.Query().Get("cursor") == "" {
+			break
+		}
+		cursor = u.Query().Get("cursor")
+	}
+	return out, nil
+}
+
+// FindAppByBundleID returns the app with this bundle id, or nil when the account has none.
+func (c *Client) FindAppByBundleID(bundleID string) (*AppInfo, error) {
+	var doc struct {
+		Data []struct {
+			ID         string `json:"id"`
+			Attributes struct {
+				Name     string `json:"name"`
+				BundleID string `json:"bundleId"`
+			} `json:"attributes"`
+		} `json:"data"`
+	}
+	if err := c.getJSON("/v1/apps", url.Values{"filter[bundleId]": {bundleID}, "limit": {"5"}}, &doc); err != nil {
+		return nil, err
+	}
+	for _, d := range doc.Data {
+		if d.Attributes.BundleID == bundleID {
+			return &AppInfo{ID: d.ID, Name: d.Attributes.Name, BundleID: d.Attributes.BundleID}, nil
+		}
+	}
+	return nil, nil
+}

@@ -193,3 +193,40 @@ func (c *Client) QueryVitals(pkg string, kind VitalsKind, days int) (VitalsSerie
 	}
 	return res, nil
 }
+
+// DiscoveredApp is an app the service account can see in the Play Developer Reporting API.
+type DiscoveredApp struct {
+	Package     string `json:"package"`
+	DisplayName string `json:"display_name"`
+}
+
+// DiscoverApps lists the apps the service account can see (apps.search, read-only). The Play APIs have no call that
+// enumerates every app of a developer account, so apps without reporting access or never published can be missing.
+func (c *Client) DiscoverApps() ([]DiscoveredApp, error) {
+	var out []DiscoveredApp
+	token := ""
+	for page := 0; page < 50; page++ {
+		path := "/v1beta1/apps:search?pageSize=1000"
+		if token != "" {
+			path += "&pageToken=" + token
+		}
+		var doc struct {
+			Apps []struct {
+				PackageName string `json:"packageName"`
+				DisplayName string `json:"displayName"`
+			} `json:"apps"`
+			NextPageToken string `json:"nextPageToken"`
+		}
+		if err := c.reportingDo(http.MethodGet, path, nil, &doc); err != nil {
+			return nil, err
+		}
+		for _, a := range doc.Apps {
+			out = append(out, DiscoveredApp{Package: a.PackageName, DisplayName: a.DisplayName})
+		}
+		if doc.NextPageToken == "" {
+			break
+		}
+		token = doc.NextPageToken
+	}
+	return out, nil
+}

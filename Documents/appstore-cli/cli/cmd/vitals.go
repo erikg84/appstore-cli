@@ -51,9 +51,9 @@ type storeStatus struct {
 }
 
 type vitalsResult struct {
-	App    string         `json:"app"`
-	Google *vitalsPlay    `json:"google,omitempty"`
-	Apple  *vitalsApple   `json:"apple,omitempty"`
+	App    string        `json:"app"`
+	Google *vitalsPlay   `json:"google,omitempty"`
+	Apple  *vitalsApple  `json:"apple,omitempty"`
 	Stores []storeStatus `json:"stores"`
 }
 

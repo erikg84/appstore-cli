@@ -601,6 +601,9 @@ The alias is used as the <app> argument in all other commands.
 USAGE
   appctl apps
 
+SUBCOMMANDS
+  discover           List every app on both store accounts and whether it is in the registry
+
 EXIT CODES
   0  ok           The command succeeded (verdict pass, or warn with only informational warnings).
   1  failure      Generic or unclassified failure; read error.code and error.message.
@@ -637,6 +640,82 @@ NOTES
 
 SEE ALSO
   appctl capabilities --command "apps"
+  appctl help troubleshooting-index
+```
+
+### appctl apps discover
+
+```text
+appctl apps discover - List every app on both store accounts and whether it is in the registry
+
+Reads every app of the App Store Connect account (/v1/apps, all pages) and every app the Play service account can see (Play
+Developer Reporting apps.search), and marks which ones the appctl registry knows (alias) and which not. Read-only.
+
+LIMITATION (Play): no Google API enumerates all apps of a developer account. apps.search returns the apps the service account has
+access to that have reporting data; apps that were never published, or that the account cannot see, may be missing. Add such an app by
+hand (core/config/config.go) after granting the service account access in Play Console. Check an unregistered app with
+appctl published --package <pkg> / --bundle-id <id>.
+
+WHEN TO USE
+  Which apps exist on the accounts that appctl does not know yet (Pillbox, AbracaFlash, ...).
+
+USAGE
+  appctl apps discover [flags]
+
+FLAGS
+  --store                        string    Store: Store: apple|ios, google|android|play, or all|both (default both)
+
+EXIT CODES
+  0  ok           The command succeeded (verdict pass, or warn with only informational warnings).
+  1  failure      Generic or unclassified failure; read error.code and error.message.
+  2  usage        Bad flags, arguments or unsupported flag combination. Nothing was sent to a store.
+  3  not_found    Unknown app alias, missing App Store Connect id / Play package, or the target version/track does not exist.
+  4  auth         Credentials are missing, invalid, expired, or lack the role/permission.
+  5  precondition A state guard refused the action: version/build/track in the wrong state, missing metadata, signing problem...
+  6  upstream     Transient store/network problem (5xx, rate limit, timeout). Safe to retry with backoff.
+  7  partial      Some parts succeeded and some failed (e.g. one store of a multi-store read). verdict is warn; see warnings[].
+
+JSON OUTPUT (-o json: one envelope on stdout; command data is `result`)
+  result.apps: [object]
+  result.registered: int
+  result.unregistered: int
+  result.stores: [object]
+  result.notes: [string]
+
+EXAMPLES
+  appctl apps discover
+  appctl apps discover --store ios -o json
+  appctl apps discover --store android
+  appctl apps discover
+  appctl apps discover --store ios -o json
+  appctl apps discover --store android
+      # Play lists only what the service account can see
+  appctl apps discover --store windows
+      # fails USAGE_ERROR with the accepted store values  [FAILURE SCENARIO]
+
+COMMON ERRORS
+  ASC_AUTH_403                         exit 4  The App Store Connect key lacks the role/access for this request (403).
+      fix: Use a key with the needed role (reads: Developer; submit/delete/TestFlight management: App Manager or Admin; reports: Finance).
+  PLAY_AUTH_FAILED                     exit 4  Google rejected the service-account credentials.
+      fix: Create/download a fresh key for the service account (a human action) and point PLAY_KEY_FILE at it.
+  USAGE_ERROR                          exit 2  Bad flags, arguments or command.
+      fix: Correct the command line using `appctl capabilities --command "<command>"`.
+  (every code: appctl errors; guide: appctl help troubleshooting-index)
+
+SIDE EFFECTS
+  - None: read-only.
+
+UNDO
+  Nothing to undo.
+
+NOTES
+  Read-only; Play can only list the apps the service account sees (no enumerating API exists).
+
+SEE ALSO
+  apps
+  published
+  onboard
+  appctl capabilities --command "apps discover"
   appctl help troubleshooting-index
 ```
 
@@ -3383,8 +3462,15 @@ Show the currently published version and its date on each store.
 Dates the store APIs do not expose are marked with their source. Failures are
 reported per row and never abort the rest.
 
+Apps that are not in the registry can be checked by store id: --package <google package> and/or --bundle-id <ios bundle id>
+(no alias needed; the bundle id is resolved to its App Store Connect record). appctl apps discover lists every app the accounts hold.
+
 USAGE
-  appctl published [app]
+  appctl published [app] [flags]
+
+FLAGS
+  --bundle-id                    string    iOS bundle id, for an app that is not in the registry
+  --package                      string    Google Play package, for an app that is not in the registry
 
 EXIT CODES
   0  ok           The command succeeded (verdict pass, or warn with only informational warnings).
@@ -3408,7 +3494,7 @@ JSON OUTPUT (-o json: one envelope on stdout; command data is `result`)
 EXAMPLES
   appctl published
   appctl published iss-spotter
-  appctl published -o json
+  appctl published --package com.example.pillbox --bundle-id com.example.pillbox -o json
   appctl published --no-such-flag
       # [FAILURE SCENARIO] fails USAGE_ERROR (exit 2); nothing was changed. Fix the flag; list them with: appctl published --help
 
@@ -8097,7 +8183,7 @@ Exit codes: 0 ok, 1 failure, 2 usage, 3 not found, 4 auth, 5 precondition/human 
 
 Generated by `appctl docs --coverage` (also `appctl help coverage`). Every manual step of the Weekend Playbook 1.1.0 and Cabinet Doors 5.0.1 releases maps to an appctl command and a test; `TestCoverageAndFrictions` fails if a row points to a command, flag or test that does not exist.
 
-Rows: 80
+Rows: 82
 
 | Platform | Manual step | appctl | Test | Status |
 |---|---|---|---|---|
@@ -8172,6 +8258,8 @@ Rows: 80
 | ANDROID | Play vitals: crash, ANR, slow start, slow rendering, wakeups (Play Developer Reporting API) | `appctl vitals --metric crash` | `TestVitalsPlayAndApple` | codified |
 | IOS | iOS performance metrics and diagnostic signatures (ASC perfPowerMetrics, diagnosticSignatures) | `appctl vitals --store ios` | `TestVitalsPlayAndApple` | codified |
 | BOTH | Read the store listing (text, screenshots, categories, privacy URLs) without opening a console | `appctl listing show` | `TestListingShowBothStores` | codified |
+| BOTH | Check the live version of an app that is not in the registry by package or bundle id | `appctl published --package` | `TestPublishedByPackageAndBundleID` | codified |
+| BOTH | List every app on both store accounts and which are missing from the registry | `appctl apps discover` | `TestAppsDiscover` | codified |
 | BOTH | Which hosts run which build, and which are behind main | `appctl self status --hosts` | `TestSelfStatus` | codified |
 | BOTH | Long builds exceed tool timeouts: tracked background jobs, never pkill | `appctl jobs cancel` | `TestJobs` | codified |
 | BOTH | Run a build/sign/release detached and collect it later | `appctl release run --detach` | `TestJobs` | codified |
@@ -8209,4 +8297,5 @@ Rows: 80
 | 21 | creds push still failed its sha256 check on mac-studio after the tool fix: the runner redacts every captured line and blanked the 64-hex digest the script echoed, so the comparison never saw a digest (same class as the 40-hex commit ids); tests passed because the fakes skipped redaction | digests are compared ON the host (the expected value goes into the script, it is not a secret) and only SHA_OK/SHA_BAD/NOHASH come back, on POSIX and Windows (certutil compare inside the .cmd); no long token is parsed from captured output anywhere (commit ids are 12 chars); the fleet and creds fakes now apply redact.Text to captured output so this class fails in tests | `appctl self creds push` | `TestCapturedOutputTokensSurviveRedaction` |
 | 22 | Play installs, acquisition, crash, earnings and sales reports failed with an opaque GCS 403 (UPSTREAM_REJECTED): the service account lacks the Play Console grant 'View app information and download bulk reports' | every Play report command maps the bucket 403/401 to HUMAN_ACTION_REQUIRED with the exact console step and next actions; appctl diagnose --store google has a play.reports_bucket check that names the missing grant (storage.objects.list); the step is in help human-steps | `appctl reports play files` | `TestPlayReportsForbiddenIsHumanAction` |
 | 23 | Play vitals returned 403 from the Reporting API and nobody knew which Play Console permission was missing | appctl vitals maps the 403 to HUMAN_ACTION_REQUIRED naming 'View app quality information (read-only)' with the console path; no-data and unknown-package answers are VITALS_UNAVAILABLE, and in a two-store read one failing store is a partial result (exit 7) instead of hiding the other store | `appctl vitals` | `TestVitalsFailuresAreClear` |
+| 24 | Apps outside the registry (Pillbox, AbracaFlash, ...) could not be checked against the stores, and nothing listed what the accounts hold | published --package/--bundle-id checks any app by store id without an alias; apps discover lists every app of the App Store Connect account and every app the Play service account sees, marks registry membership, and states the Play limitation (no API enumerates a whole developer account) | `appctl apps discover` | `TestAppsDiscover` |
 

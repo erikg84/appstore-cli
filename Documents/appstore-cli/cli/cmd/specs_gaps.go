@@ -20,4 +20,8 @@ func init() {
 		See:      []string{"age-rating get", "onboard", "help new-app-onboarding"}})
 	regHelp("listing", helpSpec{Long: "Read-only views of what the stores show for an app: titles, descriptions, screenshots, categories and privacy URLs. appctl never changes a listing.",
 		Examples: []helpEx{{Cmd: "appctl listing show cabinet-doors"}, {Cmd: "appctl listing show cabinet-doors --store ios"}, {Cmd: "appctl listing show nosuchapp", Fail: true, Note: "fails UNKNOWN_APP"}}})
+	regHelp("apps discover", helpSpec{When: "Which apps exist on the accounts that appctl does not know yet (Pillbox, AbracaFlash, ...).",
+		Examples: []helpEx{{Cmd: "appctl apps discover"}, {Cmd: "appctl apps discover --store ios -o json"}, {Cmd: "appctl apps discover --store android", Note: "Play lists only what the service account can see"},
+			{Cmd: "appctl apps discover --store windows", Note: "fails USAGE_ERROR with the accepted store values", Fail: true}},
+		See: []string{"apps", "published", "onboard"}})
 }

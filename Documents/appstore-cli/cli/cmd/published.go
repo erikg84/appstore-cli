@@ -5,9 +5,16 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/dallaslabs/appctl/core/apperr"
 	"github.com/dallaslabs/appctl/core/config"
 	"github.com/dallaslabs/appctl/core/publicdates"
 	"github.com/spf13/cobra"
+)
+
+// appleRelease / playUpdatedOn are the public-web date lookups; tests replace them.
+var (
+	appleRelease  = publicdates.AppleRelease
+	playUpdatedOn = publicdates.PlayUpdatedOn
 )
 
 // PublishedInfo is the live (published) release of one app on one store.
@@ -40,7 +47,7 @@ func publishedApple(alias string, app config.App) PublishedInfo {
 		info.Note = "no READY_FOR_SALE version"
 		return info
 	}
-	liveVersion, released, err := publicdates.AppleRelease(app.ASCAppID, "us")
+	liveVersion, released, err := appleRelease(app.ASCAppID, "us")
 	switch {
 	case err != nil:
 		info.Note = "release date unavailable: " + oneLine(err.Error(), 80)
@@ -54,7 +61,7 @@ func publishedApple(alias string, app config.App) PublishedInfo {
 
 func publishedPlay(alias string, app config.App) PublishedInfo {
 	info := PublishedInfo{App: alias, Store: "google-play"}
-	client, err := playClient()
+	client, err := newPlayClient()
 	if err != nil {
 		rowFailed(err, "google", alias)
 		info.Note = "Play client: " + oneLine(err.Error(), 80)
@@ -81,7 +88,7 @@ func publishedPlay(alias string, app config.App) PublishedInfo {
 		info.Note = "no production release"
 		return info
 	}
-	updated, err := publicdates.PlayUpdatedOn(app.PlayPackage)
+	updated, err := playUpdatedOn(app.PlayPackage)
 	if err != nil {
 		info.Note = "date unavailable: " + oneLine(err.Error(), 80)
 		return info
@@ -91,7 +98,8 @@ func publishedPlay(alias string, app config.App) PublishedInfo {
 }
 
 func newPublishedCmd() *cobra.Command {
-	return &cobra.Command{
+	var pkg, bundleID string
+	cmd := &cobra.Command{
 		Use:   "published [app]",
 		Short: "Show the live version and release date per store (all apps by default)",
 		Long: `Show the currently published version and its date on each store.
@@ -102,14 +110,23 @@ func newPublishedCmd() *cobra.Command {
               Play page's "Updated on" (best effort, parsed from a web page).
 
 Dates the store APIs do not expose are marked with their source. Failures are
-reported per row and never abort the rest.`,
+reported per row and never abort the rest.
+
+Apps that are not in the registry can be checked by store id: --package <google package> and/or --bundle-id <ios bundle id>
+(no alias needed; the bundle id is resolved to its App Store Connect record). appctl apps discover lists every app the accounts hold.`,
 		Example: `  appctl published
   appctl published iss-spotter
-  appctl published -o json`,
+  appctl published --package com.example.pillbox --bundle-id com.example.pillbox -o json`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := noServer("published"); err != nil {
 				return die(err)
+			}
+			if pkg != "" || bundleID != "" {
+				if len(args) > 0 {
+					return die(apperr.Usage("pass either an <app> alias or --package/--bundle-id, not both"))
+				}
+				return publishedByID(pkg, bundleID)
 			}
 			aliases := make([]string, 0, len(config.Apps))
 			if len(args) == 1 {
@@ -133,16 +150,54 @@ reported per row and never abort the rest.`,
 					rows = append(rows, publishedPlay(alias, app))
 				}
 			}
-			return render(rows, func() {
-				if !noHeader {
-					fmt.Printf("%-17s %-11s %-18s %-15s %-11s %-20s %s\n", "APP", "STORE", "VERSION", "STATE", "DATE", "DATE SOURCE", "NOTE")
-				}
-				for _, r := range rows {
-					fmt.Printf("%-17s %-11s %-18s %-15s %-11s %-20s %s\n", r.App, r.Store, trim(r.Version, 18), trim(r.State, 15), trim(r.Date, 11), r.DateSource, r.Note)
-				}
-			})
+			return render(rows, func() { printPublished(rows) })
 		},
 	}
+	cmd.Flags().StringVar(&pkg, "package", "", "Google Play package, for an app that is not in the registry")
+	cmd.Flags().StringVar(&bundleID, "bundle-id", "", "iOS bundle id, for an app that is not in the registry")
+	return cmd
+}
+
+func printPublished(rows []PublishedInfo) {
+	if !noHeader {
+		fmt.Printf("%-17s %-11s %-18s %-15s %-11s %-20s %s\n", "APP", "STORE", "VERSION", "STATE", "DATE", "DATE SOURCE", "NOTE")
+	}
+	for _, r := range rows {
+		fmt.Printf("%-17s %-11s %-18s %-15s %-11s %-20s %s\n", r.App, r.Store, trim(r.Version, 18), trim(r.State, 15), trim(r.Date, 11), r.DateSource, r.Note)
+	}
+}
+
+// publishedByID is `published --package/--bundle-id`: no registry alias is needed.
+func publishedByID(pkg, bundleID string) error {
+	var rows []PublishedInfo
+	label := func(registry func(config.App) bool, fallback string) string {
+		for alias, a := range config.Apps {
+			if registry(a) {
+				return alias
+			}
+		}
+		return fallback
+	}
+	if bundleID != "" {
+		name := label(func(config.App) bool { return false }, bundleID)
+		app, err := newASCClient().FindAppByBundleID(bundleID)
+		switch {
+		case err != nil:
+			rowFailed(err, "apple", name)
+			rows = append(rows, PublishedInfo{App: name, Store: "app-store", Note: "App Store Connect: " + oneLine(err.Error(), 80)})
+		case app == nil:
+			rowOK()
+			rows = append(rows, PublishedInfo{App: name, Store: "app-store", Note: "no app with this bundle id on the App Store Connect account"})
+		default:
+			name = label(func(a config.App) bool { return a.ASCAppID == app.ID }, bundleID)
+			rows = append(rows, publishedApple(name, config.App{ASCAppID: app.ID}))
+		}
+	}
+	if pkg != "" {
+		name := label(func(a config.App) bool { return a.PlayPackage == pkg }, pkg)
+		rows = append(rows, publishedPlay(name, config.App{PlayPackage: pkg}))
+	}
+	return render(rows, func() { printPublished(rows) })
 }
 
 // oneLine collapses whitespace so error text fits in one table row.
