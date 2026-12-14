@@ -8578,7 +8578,7 @@ Exit codes: 0 ok, 1 failure, 2 usage, 3 not found, 4 auth, 5 precondition/human 
 
 - Exit code: 3 (not_found)
 - Meaning: No customer review has this id.
-- Cause: The review id does not exist for this app/store (ids differ between the App Store and Google Play, and a review can disappear when the reviewer deletes it).
+- Cause: The review id does not exist for this app/store (ids differ between the App Store and Google Play, and a review can disappear when the reviewer deletes it). The App Store and Play answer 404 for an unknown id; Play answers 400 "Review id ... has wrong format" for an id it cannot parse, which appctl also reports as REVIEW_NOT_FOUND.
 - How to confirm:
   - `appctl reviews list <app> -o json` prints every review with its id.
 - Fix:

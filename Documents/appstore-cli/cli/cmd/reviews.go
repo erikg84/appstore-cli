@@ -374,6 +374,20 @@ func isStatus(err error, codes ...int) bool {
 	return false
 }
 
+// playBadReviewID matches the 400 Google Play returns for a review id it cannot parse
+// ("Review id X has wrong format."): no review can have that id, so it is not-found (MO-17).
+var playBadReviewID = regexp.MustCompile(`(?i)\breview id\b.*\bwrong format\b`)
+
+// isReviewMissing reports whether a review lookup failed because no such review exists:
+// a 404 from either store, or Play's 400 for a malformed review id. Other 400s stay upstream errors.
+func isReviewMissing(err error) bool {
+	if isStatus(err, 404) {
+		return true
+	}
+	var g *googleapi.Error
+	return errors.As(err, &g) && g.Code == 400 && playBadReviewID.MatchString(g.Message)
+}
+
 func reviewNotFound(id, app string, err error) error {
 	return apperr.Wrap(apperr.CodeReviewNotFound, fmt.Errorf("no review matches id %s for %s (%v)", id, app, oneLine(err.Error(), 120)))
 }
@@ -444,7 +458,7 @@ Dry run unless --yes. Journaled. ` + resolutionCenterNote,
 				}
 				client := newASCClient()
 				if _, err := client.GetReview(review); err != nil {
-					if isStatus(err, 404) {
+					if isReviewMissing(err) {
 						return die(reviewNotFound(review, alias, err))
 					}
 					return die(err)
@@ -474,7 +488,7 @@ Dry run unless --yes. Journaled. ` + resolutionCenterNote,
 				}
 				cur, err := client.GetReview(app.PlayPackage, review)
 				if err != nil {
-					if isStatus(err, 404) {
+					if isReviewMissing(err) {
 						return die(reviewNotFound(review, alias, err))
 					}
 					return die(err)
@@ -607,7 +621,7 @@ func newReviewsReplyStatus() *cobra.Command {
 				}
 				client := newASCClient()
 				if _, err := client.GetReview(review); err != nil {
-					if isStatus(err, 404) {
+					if isReviewMissing(err) {
 						return die(reviewNotFound(review, alias, err))
 					}
 					return die(err)
@@ -627,7 +641,7 @@ func newReviewsReplyStatus() *cobra.Command {
 				}
 				cur, err := client.GetReview(app.PlayPackage, review)
 				if err != nil {
-					if isStatus(err, 404) {
+					if isReviewMissing(err) {
 						return die(reviewNotFound(review, alias, err))
 					}
 					return die(err)

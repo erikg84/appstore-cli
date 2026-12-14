@@ -605,9 +605,9 @@ func buildCatalog() []*Entry {
 			Related:     []string{CodeASCStateError, CodeASCMissingMetadata},
 		},
 		{
-			Code: CodeReviewNotFound, Category: CatNotFound, Store: "apple",
+			Code: CodeReviewNotFound, Category: CatNotFound, Store: "",
 			Summary:     `No customer review has this id.`,
-			Cause:       `The review id does not exist for this app/store (ids differ between the App Store and Google Play, and a review can disappear when the reviewer deletes it).`,
+			Cause:       `The review id does not exist for this app/store (ids differ between the App Store and Google Play, and a review can disappear when the reviewer deletes it). The App Store and Play answer 404 for an unknown id; Play answers 400 "Review id ... has wrong format" for an id it cannot parse, which appctl also reports as REVIEW_NOT_FOUND.`,
 			Confirm:     []string{"`appctl reviews list <app> -o json` prints every review with its id."},
 			Fix:         []string{"List reviews and copy the exact id: `appctl reviews list <app>`.", `Pass --store google for a Play review id.`},
 			Hint:        `List the reviews and copy the exact review id.`,
