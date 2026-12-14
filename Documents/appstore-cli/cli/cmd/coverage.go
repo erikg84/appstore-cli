@@ -103,6 +103,9 @@ var coverageMatrix = []covRow{
 	c("IOS", "One-time creation of the ONGOING analytics report request, owner-approved, idempotent", "appctl reports apple analytics-setup", "TestAnalyticsSetupIsIdempotentAndGated"),
 	c("BOTH", "Read AdMob revenue, apps and mediation per registry alias (OAuth user grant, read-only)", "appctl admob report", "TestAdMobAppsAndReports"),
 	c("BOTH", "Owner authorizes AdMob read access without appctl automating the consent", "appctl admob login", "TestAdMobLoginPrintsURLAndStoresOnlyARefreshToken"),
+	c("IOS", "Backfill Apple analytics history: older instances and all segments by date or count", "appctl reports apple analytics --since", "TestAnalyticsHistoryBackfill"),
+	c("BOTH", "All-apps commands skip retired registry apps (dead store ids) with a note; an explicit alias still works", "appctl apps", "TestRetiredAppsAreSkippedInAllCommands"),
+	c("BOTH", "Find GA4 properties and be told plainly when the service account sees none", "appctl firebase map --discover", "TestFirebaseDiscoverNoPropertiesWarns"),
 	c("BOTH", "Which hosts run which build, and which are behind main", "appctl self status --hosts", "TestSelfStatus"),
 	c("BOTH", "Long builds exceed tool timeouts: tracked background jobs, never pkill", "appctl jobs cancel", "TestJobs"),
 	c("BOTH", "Run a build/sign/release detached and collect it later", "appctl release run --detach", "TestJobs"),
@@ -177,6 +180,7 @@ var frictions = []friction{
 	{24, "Apps outside the registry (Pillbox, AbracaFlash, ...) could not be checked against the stores, and nothing listed what the accounts hold", "published --package/--bundle-id checks any app by store id without an alias; apps discover lists every app of the App Store Connect account and every app the Play service account sees, marks registry membership, and states the Play limitation (no API enumerates a whole developer account)", "appctl apps discover", "TestAppsDiscover"},
 	{25, "Reading install stats silently created an Apple analytics report request, a store write hidden in a read command", "the read path never creates a request; the one-time creation is reports apple analytics-setup (dry run unless --yes, idempotent: lists existing requests first, never a duplicate, prints request ids); a missing request or an Admin-role 403 ends HUMAN_ACTION_REQUIRED with the step", "appctl reports apple analytics-setup", "TestAnalyticsSetupIsIdempotentAndGated"},
 	{26, "AdMob revenue could not be read: the API accepts no service account and the OAuth grant needs the owner's browser consent", "admob login prints the authorization URL and waits for the loopback redirect or accepts the pasted redirect address (--code); only a refresh token is stored (mode 600, ADMOB_TOKEN_FILE); every admob command ends HUMAN_ACTION_REQUIRED with the exact step until then", "appctl admob login", "TestAdMobWithoutCredentialsIsHumanAction"},
+	{27, "Dead store ids (snake, kmp-demo) failed every all-apps run, and a project guessed from a console list (polity-now) looked like a real mapping", "the registry has a retired flag: all-apps commands (published, release status, firebase map, analytics-setup --all) skip retired apps with APPS_RETIRED_SKIPPED, an explicit alias still works; registry Firebase projects must come from the app's own config or firebase-apps.json, never a guess", "appctl apps", "TestRetiredAppsAreSkippedInAllCommands"},
 }
 
 func frictionsMarkdown() string {

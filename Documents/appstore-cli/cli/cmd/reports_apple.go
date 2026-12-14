@@ -6,6 +6,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -59,6 +60,19 @@ type analyticsListing struct {
 	Rows      [][]string               `json:"rows,omitempty"`
 	RowCount  int                      `json:"row_count,omitempty"`
 	Truncated bool                     `json:"truncated,omitempty"`
+	History   []analyticsInstanceData  `json:"history,omitempty"`
+	Since     string                   `json:"since,omitempty"`
+}
+
+// analyticsInstanceData is one downloaded instance of a history backfill.
+type analyticsInstanceData struct {
+	Instance  asc.AnalyticsInstance `json:"instance"`
+	Segments  int                   `json:"segments"`
+	Header    []string              `json:"header,omitempty"`
+	Rows      [][]string            `json:"rows,omitempty"`
+	RowCount  int                   `json:"row_count"`
+	Truncated bool                  `json:"truncated,omitempty"`
+	Error     string                `json:"error,omitempty"`
 }
 
 func newReportsAppleCmd() *cobra.Command {
@@ -69,8 +83,8 @@ func newReportsAppleCmd() *cobra.Command {
 }
 
 func newAnalyticsReadCmd() *cobra.Command {
-	var report, granularity string
-	var limit int
+	var report, granularity, since string
+	var limit, instances int
 	cmd := &cobra.Command{
 		Use:   "analytics <app>",
 		Short: "List or download Apple analytics reports (read-only; never creates a request)",
@@ -81,11 +95,17 @@ Apple produces. With --report <name> (case-insensitive, a part of the name is en
 report's instances (DAILY, WEEKLY, MONTHLY) and downloads the newest instance of --granularity (default DAILY): header and rows (--limit
 rows, default 50; row_count is the full count).
 
+HISTORY BACKFILL: --since YYYY-MM-DD and/or --instances N switch to history mode: every instance of --granularity (all pages, de-duplicated
+by instance id) with a processing date on or after --since is listed, newest first, the newest N are downloaded (all of them when only --since
+is given, at most 400) with all their segments, and returned under "history" with one entry per instance (instance, segments, header, rows,
+row_count; --limit applies per instance, 0 = all rows). One instance that fails to download is reported in its entry and makes the run partial (exit 7).
+
 Needs a key with the Admin role (ASC_ANALYTICS_KEY_FILE, else the main ASC key). A 401/403 ends HUMAN_ACTION_REQUIRED naming that role.
 An app without an ONGOING request ends HUMAN_ACTION_REQUIRED pointing at appctl reports apple analytics-setup (an owner-approved one-time write).`,
 		Example: `  appctl reports apple analytics cabinet-doors
   appctl reports apple analytics cabinet-doors --report "App Downloads Standard" --granularity DAILY -o json
-  appctl reports apple analytics android-only-app`,
+  appctl reports apple analytics cabinet-doors --report "App Downloads Standard" --since 2026-11-01 --granularity DAILY --limit 0 -o json
+  appctl reports apple analytics cabinet-doors --report "App Sessions Standard" --instances 7`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := noServer("reports apple analytics"); err != nil {
@@ -145,8 +165,23 @@ An app without an ONGOING request ends HUMAN_ACTION_REQUIRED pointing at appctl 
 			if granularity == "" {
 				granularity = "DAILY"
 			}
+			granularity = strings.ToUpper(granularity)
+			if granularity != "DAILY" && granularity != "WEEKLY" && granularity != "MONTHLY" {
+				return die(apperr.Usage("--granularity must be DAILY, WEEKLY or MONTHLY, got %q", granularity))
+			}
+			if since != "" {
+				if _, perr := time.Parse("2006-01-02", since); perr != nil {
+					return die(apperr.Usage("--since must be YYYY-MM-DD, got %q", since))
+				}
+			}
+			if instances < 0 {
+				return die(apperr.Usage("--instances must be 1 or more"))
+			}
 			if res.Instances, err = c.ListAnalyticsInstances(pick.ID, granularity); err != nil {
 				return die(analyticsErr(err))
+			}
+			if since != "" || instances > 0 {
+				return analyticsHistory(c, &res, since, instances, limit)
 			}
 			if len(res.Instances) == 0 {
 				warn("NO_INSTANCES", fmt.Sprintf("report %q has no %s instances yet; Apple produces the first one up to 48 hours after the request was created", pick.Name, strings.ToUpper(granularity)))
@@ -171,6 +206,8 @@ An app without an ONGOING request ends HUMAN_ACTION_REQUIRED pointing at appctl 
 	}
 	cmd.Flags().StringVar(&report, "report", "", "Report name (e.g. \"App Downloads Standard\"); without it the reports are listed")
 	cmd.Flags().StringVar(&granularity, "granularity", "", "DAILY (default), WEEKLY or MONTHLY")
+	cmd.Flags().StringVar(&since, "since", "", "History: only instances processed on or after this date (YYYY-MM-DD)")
+	cmd.Flags().IntVar(&instances, "instances", 0, "History: download the newest N instances (with --since: at most N)")
 	cmd.Flags().IntVar(&limit, "limit", 50, "Rows to return (0 = all); row_count is always the full count")
 	return cmd
 }
@@ -218,12 +255,11 @@ Needs a key with the Admin role: a 401/403 ends HUMAN_ACTION_REQUIRED naming the
 			}
 			var targets []target
 			if all {
-				for alias, a := range config.Apps {
-					if a.ASCAppID != "" {
+				for _, alias := range activeAliases() {
+					if a := config.Apps[alias]; a.ASCAppID != "" {
 						targets = append(targets, target{alias, a.ASCAppID})
 					}
 				}
-				sort.Slice(targets, func(i, j int) bool { return targets[i].alias < targets[j].alias })
 			} else {
 				alias, app, err := resolveAppRef(args[0])
 				if err != nil {
@@ -329,4 +365,57 @@ func printAnalytics(r analyticsListing) {
 			fmt.Println(strings.Join(row, "\t"))
 		}
 	}
+}
+
+// analyticsHistory downloads the selected instances (read-only) and returns them under result.history.
+func analyticsHistory(c *asc.Client, res *analyticsListing, since string, n int, limit int) error {
+	all := append([]asc.AnalyticsInstance{}, res.Instances...)
+	sort.SliceStable(all, func(i, j int) bool { return all[i].ProcessingDate > all[j].ProcessingDate })
+	picked := []asc.AnalyticsInstance{}
+	for _, in := range all {
+		if since != "" && datePart(in.ProcessingDate) < since {
+			continue
+		}
+		picked = append(picked, in)
+	}
+	cap := n
+	if cap == 0 {
+		cap = 400
+	}
+	if len(picked) > cap {
+		picked = picked[:cap]
+	}
+	res.Since = since
+	res.Instances = picked
+	res.History = []analyticsInstanceData{}
+	if len(picked) == 0 {
+		warn("NO_INSTANCES", "no instance matches; Apple produces instances up to 48 hours after the request was created, and only from then on")
+	}
+	for _, in := range picked {
+		d := analyticsInstanceData{Instance: in}
+		rows, segs, err := c.DownloadAnalyticsInstanceSegments(in.ID)
+		d.Segments = segs
+		if err != nil {
+			d.Error = oneLine(analyticsErr(err).Error(), 200)
+			rowFailed(analyticsErr(err), "apple", res.App)
+			res.History = append(res.History, d)
+			continue
+		}
+		if len(rows) > 0 {
+			d.Header, rows = rows[0], rows[1:]
+		}
+		d.RowCount = len(rows)
+		if limit > 0 && len(rows) > limit {
+			rows, d.Truncated = rows[:limit], true
+		}
+		d.Rows = rows
+		rowOK()
+		res.History = append(res.History, d)
+	}
+	return render(*res, func() {
+		fmt.Printf("report %s: %d instances downloaded\n", res.Report.Name, len(res.History))
+		for _, h := range res.History {
+			fmt.Printf("  %s %-8s %d segments %d rows %s\n", h.Instance.ProcessingDate, h.Instance.Granularity, h.Segments, h.RowCount, h.Error)
+		}
+	})
 }

@@ -72,43 +72,73 @@ func (c *Client) ListAnalyticsReports(requestID, nameFilter string) ([]Analytics
 	return out, nil
 }
 
-// ListAnalyticsInstances lists the instances of a report (newest first as Apple returns them); granularity "" = all.
+// ListAnalyticsInstances lists every instance of a report (all pages, de-duplicated by instance id); granularity "" = all.
 func (c *Client) ListAnalyticsInstances(reportID, granularity string) ([]AnalyticsInstance, error) {
-	q := url.Values{"limit": {"200"}}
-	if granularity != "" {
-		q.Set("filter[granularity]", strings.ToUpper(granularity))
-	}
-	var doc struct {
-		Data []struct {
-			ID         string `json:"id"`
-			Attributes struct {
-				Granularity    string `json:"granularity"`
-				ProcessingDate string `json:"processingDate"`
-			} `json:"attributes"`
-		} `json:"data"`
-	}
-	if err := c.getJSON(fmt.Sprintf("/v1/analyticsReports/%s/instances", url.PathEscape(reportID)), q, &doc); err != nil {
-		return nil, err
-	}
 	out := []AnalyticsInstance{}
-	for _, d := range doc.Data {
-		out = append(out, AnalyticsInstance{ID: d.ID, Granularity: d.Attributes.Granularity, ProcessingDate: d.Attributes.ProcessingDate})
+	seen := map[string]bool{}
+	cursor := ""
+	for page := 0; page < 100; page++ {
+		q := url.Values{"limit": {"200"}}
+		if granularity != "" {
+			q.Set("filter[granularity]", strings.ToUpper(granularity))
+		}
+		if cursor != "" {
+			q.Set("cursor", cursor)
+		}
+		var doc struct {
+			Data []struct {
+				ID         string `json:"id"`
+				Attributes struct {
+					Granularity    string `json:"granularity"`
+					ProcessingDate string `json:"processingDate"`
+				} `json:"attributes"`
+			} `json:"data"`
+			Links struct {
+				Next string `json:"next"`
+			} `json:"links"`
+		}
+		if err := c.getJSON(fmt.Sprintf("/v1/analyticsReports/%s/instances", url.PathEscape(reportID)), q, &doc); err != nil {
+			return nil, err
+		}
+		for _, d := range doc.Data {
+			if seen[d.ID] {
+				continue
+			}
+			seen[d.ID] = true
+			out = append(out, AnalyticsInstance{ID: d.ID, Granularity: d.Attributes.Granularity, ProcessingDate: d.Attributes.ProcessingDate})
+		}
+		next := ""
+		if doc.Links.Next != "" {
+			if u, err := url.Parse(doc.Links.Next); err == nil {
+				next = u.Query().Get("cursor")
+			}
+		}
+		if next == "" || next == cursor {
+			break
+		}
+		cursor = next
 	}
 	return out, nil
 }
 
 // DownloadAnalyticsInstance downloads every segment of an instance and returns the CSV rows (header first).
 func (c *Client) DownloadAnalyticsInstance(instanceID string) ([][]string, error) {
+	rows, _, err := c.DownloadAnalyticsInstanceSegments(instanceID)
+	return rows, err
+}
+
+// DownloadAnalyticsInstanceSegments is DownloadAnalyticsInstance that also reports how many segments the instance has.
+func (c *Client) DownloadAnalyticsInstanceSegments(instanceID string) ([][]string, int, error) {
 	urls, err := c.analyticsSegmentURLs(instanceID)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	var rows [][]string
 	var header []string
 	for _, u := range urls {
 		seg, err := c.downloadAnalyticsSegment(u)
 		if err != nil {
-			return nil, err
+			return nil, len(urls), err
 		}
 		for _, row := range seg {
 			if len(row) == 0 {
@@ -125,5 +155,5 @@ func (c *Client) DownloadAnalyticsInstance(instanceID string) ([][]string, error
 			rows = append(rows, row)
 		}
 	}
-	return rows, nil
+	return rows, len(urls), nil
 }

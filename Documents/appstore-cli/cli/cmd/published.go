@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/dallaslabs/appctl/core/apperr"
@@ -135,10 +134,7 @@ Apps that are not in the registry can be checked by store id: --package <google 
 				}
 				aliases = append(aliases, args[0])
 			} else {
-				for alias := range config.Apps {
-					aliases = append(aliases, alias)
-				}
-				sort.Strings(aliases)
+				aliases = activeAliases()
 			}
 			var rows []PublishedInfo
 			for _, alias := range aliases {

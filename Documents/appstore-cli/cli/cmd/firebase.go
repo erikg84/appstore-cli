@@ -321,9 +321,7 @@ appctl project set <app> --ga4-property <id> --yes.`,
 				}
 				aliases = append(aliases, app)
 			} else {
-				for _, s := range appSummaries() {
-					aliases = append(aliases, s.Alias)
-				}
+				aliases = activeAliases()
 			}
 			res := firebaseMapResult{Apps: []firebaseMapRow{}}
 			var anyProject string
@@ -362,6 +360,9 @@ appctl project set <app> --ga4-property <id> --yes.`,
 					return die(firebaseErr(apperr.CodeFirebaseAPI, anyProject, err))
 				}
 				res.GA4Properties, res.Discovered = props, true
+				if len(props) == 0 {
+					warn("GA4_NO_PROPERTIES", "the service account has access to 0 GA4 properties: add it as Viewer in Google Analytics > Admin > Property access management (the client_email of PLAY_KEY_FILE), once per property, then run appctl firebase map --discover again")
+				}
 			}
 			return render(res, func() {
 				fmt.Printf("%-18s %-30s %-14s %s\n", "ALIAS", "FIREBASE PROJECT", "GA4 PROPERTY", "STATUS")

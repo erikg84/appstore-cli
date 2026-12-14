@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -17,16 +18,34 @@ type App struct {
 	// against it). The environment variable APPCTL_UPLOAD_KEY_SHA1_<ALIAS>
 	// (alias upper-cased, non-alphanumerics as _) overrides it.
 	UploadKeySHA1 string
+	// Retired marks an app whose store ids are dead (kept for history, reachable by explicit alias). Commands that
+	// iterate over every app skip retired ones and say so.
+	Retired     bool
+	RetiredNote string
+}
+
+// ActiveAliases returns the sorted aliases of the apps that are not retired; retired returns the skipped ones.
+func ActiveAliases() (active, retired []string) {
+	for alias, a := range Apps {
+		if a.Retired {
+			retired = append(retired, alias)
+		} else {
+			active = append(active, alias)
+		}
+	}
+	sort.Strings(active)
+	sort.Strings(retired)
+	return active, retired
 }
 
 var Apps = map[string]App{
 	"venus":            {Name: "Venus Companion", ASCAppID: "6754580293", PlayPackage: "com.dallaslabs.venus", FirebaseProjectID: "venuscare-49a7b"},
-	"polity-now":       {Name: "Polity Now", ASCAppID: "6758637143", PlayPackage: "org.dallaslabs.estado", FirebaseProjectID: "estado-400f2"},
+	"polity-now":       {Name: "Polity Now", ASCAppID: "6758637143", PlayPackage: "org.dallaslabs.estado"},
 	"iss-spotter":      {Name: "ISSSpotterApp", ASCAppID: "6757094244", PlayPackage: "org.dallaslabs.issspotter", FirebaseProjectID: "iss-spotter-f1cb2"},
 	"quake":            {Name: "Quake Companion", ASCAppID: "6758176095", PlayPackage: "org.dallaslabs.quakealert", FirebaseProjectID: "quake-companion"},
 	"cabinet-doors":    {Name: "Cabinet Doors Calculator", ASCAppID: "6755406345", PlayPackage: "org.dallaslabs.cabinetdoors", FirebaseProjectID: "cabinet-doors-calculator"},
-	"snake":            {Name: "SnakeInTheGrass", ASCAppID: "6472907910", PlayPackage: "com.bluecodingriver.snake-game-ios"},
-	"kmp-demo":         {Name: "KmpPushNotificationDemo", ASCAppID: "6759348156", PlayPackage: ""},
+	"snake":            {Name: "SnakeInTheGrass", ASCAppID: "6472907910", PlayPackage: "com.bluecodingriver.snake-game-ios", Retired: true, RetiredNote: "dead store ids: Play rejects the package as invalid, App Store Connect has no such app"},
+	"kmp-demo":         {Name: "KmpPushNotificationDemo", ASCAppID: "6759348156", PlayPackage: "", Retired: true, RetiredNote: "dead store id: App Store Connect has no such app"},
 	"overheadview":     {Name: "OverheadView", ASCAppID: "6780033985", PlayPackage: "org.dallaslabs.overhead", FirebaseProjectID: "overhead-499219"},
 	"weekend-playbook": {Name: "Weekend Playbook", ASCAppID: "6782692329", PlayPackage: "org.dallaslabs.weekendplaybook", FirebaseProjectID: "weekend-playbook-500112"},
 	"rendergenie":      {Name: "RenderGenie", ASCAppID: "6782605777", PlayPackage: "org.dallaslabs.rendergenie", FirebaseProjectID: "render-genie"},

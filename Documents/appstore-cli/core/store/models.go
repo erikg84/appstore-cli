@@ -8,6 +8,9 @@ type AppSummary struct {
 	// FirebaseProject / GA4Property are the ids `appctl firebase ...` resolves for the app (ids only).
 	FirebaseProject string `json:"firebaseProject,omitempty"`
 	GA4Property     string `json:"ga4Property,omitempty"`
+	// Retired apps have dead store ids; --all style commands skip them, an explicit alias still works.
+	Retired     bool   `json:"retired,omitempty"`
+	RetiredNote string `json:"retiredNote,omitempty"`
 }
 
 type Version struct {

@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/dallaslabs/appctl/core/config"
@@ -139,10 +138,7 @@ BUILD shows the build number (App Store) or the version codes (Play). Read-only.
 				}
 				aliases = []string{alias}
 			} else {
-				for alias := range config.Apps {
-					aliases = append(aliases, alias)
-				}
-				sort.Strings(aliases)
+				aliases = activeAliases()
 			}
 			var rows []ReleaseRow
 			for _, alias := range aliases {

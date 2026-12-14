@@ -73,6 +73,8 @@ func appSummaries() []store.AppSummary {
 			Name:        app.Name,
 			ASCID:       app.ASCAppID,
 			PlayPackage: app.PlayPackage,
+			Retired:     app.Retired,
+			RetiredNote: app.RetiredNote,
 		}
 		t := resolveFirebaseFor(alias, app)
 		sum.FirebaseProject, sum.GA4Property = t.Project, t.Property
@@ -171,4 +173,13 @@ func requireASCID(app config.App, alias string) error {
 		return apperr.Newf(apperr.CodeNoASCID, "app %q has no App Store Connect ID (Android-only?); this command needs an iOS app", alias)
 	}
 	return nil
+}
+
+// activeAliases is the alias list of every --all style command: retired apps are skipped with a warning naming them.
+func activeAliases() []string {
+	active, retired := config.ActiveAliases()
+	if len(retired) > 0 {
+		warn("APPS_RETIRED_SKIPPED", "skipped retired apps ("+strings.Join(retired, ", ")+"): their store ids are dead; pass the alias explicitly to include one")
+	}
+	return active
 }

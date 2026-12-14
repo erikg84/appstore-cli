@@ -1,7 +1,11 @@
 package cmd
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/dallaslabs/appctl/core/asc"
@@ -101,5 +105,81 @@ func TestAnalyticsSetupIsIdempotentAndGated(t *testing.T) {
 	}
 	if _, code := runJSON(t, "reports", "apple", "analytics-setup"); code != 2 {
 		t.Fatalf("usage: %d", code)
+	}
+}
+
+// G13: history backfill pages the instances, de-duplicates by id, filters by --since, caps by --instances, and
+// reports one broken instance without losing the others.
+func TestAnalyticsHistoryBackfill(t *testing.T) {
+	newFixture(t)
+	var srv *httptest.Server
+	var mu sync.Mutex
+	var methods []string
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		methods = append(methods, r.Method)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/v1/apps/6755406345/analyticsReportRequests":
+			io.WriteString(w, `{"data":[{"id":"rq1","attributes":{"accessType":"ONGOING"}}]}`)
+		case r.URL.Path == "/v1/analyticsReportRequests/rq1/reports":
+			io.WriteString(w, `{"data":[{"id":"r1","attributes":{"name":"App Downloads Standard","category":"COMMERCE"}}]}`)
+		case r.URL.Path == "/v1/analyticsReports/r1/instances":
+			if r.URL.Query().Get("cursor") == "" {
+				io.WriteString(w, `{"data":[{"id":"i3","attributes":{"granularity":"DAILY","processingDate":"2026-12-03"}},{"id":"i2","attributes":{"granularity":"DAILY","processingDate":"2026-12-02"}}],"links":{"next":"`+srv.URL+`/v1/analyticsReports/r1/instances?cursor=p2"}}`)
+			} else {
+				io.WriteString(w, `{"data":[{"id":"i2","attributes":{"granularity":"DAILY","processingDate":"2026-12-02"}},{"id":"i1","attributes":{"granularity":"DAILY","processingDate":"2026-11-20"}}],"links":{}}`)
+			}
+		case strings.HasPrefix(r.URL.Path, "/v1/analyticsReportInstances/") && strings.HasSuffix(r.URL.Path, "/segments"):
+			id := strings.Split(r.URL.Path, "/")[3]
+			io.WriteString(w, `{"data":[{"attributes":{"url":"`+srv.URL+`/seg/`+id+`"}}]}`)
+		case strings.HasPrefix(r.URL.Path, "/seg/"):
+			if strings.HasSuffix(r.URL.Path, "i2") {
+				w.WriteHeader(500)
+				io.WriteString(w, "boom")
+				return
+			}
+			io.WriteString(w, "Date,Counts\n2026-12-01,5\n2026-12-01,6\n")
+		default:
+			t.Errorf("unexpected %s", r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	key := writeTestKey(t)
+	old := newAnalyticsClient
+	newAnalyticsClient = func() *asc.Client { return asc.NewClientWithBaseURL("K", "I", key, srv.URL) }
+	defer func() { newAnalyticsClient = old }()
+
+	env, code := runJSON(t, "reports", "apple", "analytics", "cabinet-doors", "--report", "downloads", "--since", "2026-12-01", "--limit", "0")
+	r := resultOf(t, env)
+	hist := r["history"].([]any)
+	// i3 and i2 match --since (i2 only once despite both pages); i1 is older
+	if len(hist) != 2 || len(r["instances"].([]any)) != 2 {
+		t.Fatalf("history: %d %v", code, mustJSON(env))
+	}
+	first := hist[0].(map[string]any)
+	if first["instance"].(map[string]any)["id"] != "i3" || first["row_count"] != 2.0 || first["segments"] != 1.0 {
+		t.Fatalf("newest first: %v", first)
+	}
+	if hist[1].(map[string]any)["error"] == nil || code != 7 {
+		t.Fatalf("a broken instance is reported and partial: %d %v", code, hist[1])
+	}
+	env, code = runJSON(t, "reports", "apple", "analytics", "cabinet-doors", "--report", "downloads", "--instances", "1")
+	hist = resultOf(t, env)["history"].([]any)
+	if code != 0 || len(hist) != 1 || hist[0].(map[string]any)["instance"].(map[string]any)["id"] != "i3" {
+		t.Fatalf("--instances: %d %v", code, mustJSON(env))
+	}
+	for _, m := range methods {
+		if m != "GET" {
+			t.Fatalf("history is read-only: %v", methods)
+		}
+	}
+	if _, code := runJSON(t, "reports", "apple", "analytics", "cabinet-doors", "--report", "downloads", "--since", "12/01"); code != 2 {
+		t.Fatalf("bad since: %d", code)
+	}
+	if _, code := runJSON(t, "reports", "apple", "analytics", "cabinet-doors", "--report", "downloads", "--granularity", "HOURLY"); code != 2 {
+		t.Fatalf("bad granularity: %d", code)
 	}
 }

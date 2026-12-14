@@ -37,7 +37,11 @@ The alias is used as the <app> argument in all other commands.`,
 					fmt.Printf("%-16s %-28s %-12s %-48s\n", "ALIAS", "NAME", "ASC ID", "PLAY PACKAGE")
 				}
 				for _, app := range apps {
-					fmt.Printf("%-16s %-28s %-12s %-48s\n", app.Alias, trim(app.Name, 28), app.ASCID, trim(app.PlayPackage, 48))
+					note := ""
+					if app.Retired {
+						note = "  (retired: " + app.RetiredNote + ")"
+					}
+					fmt.Printf("%-16s %-28s %-12s %-48s%s\n", app.Alias, trim(app.Name, 28), app.ASCID, trim(app.PlayPackage, 48), note)
 				}
 			})
 		},

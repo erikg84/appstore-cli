@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"errors"
+	"github.com/dallaslabs/appctl/core/config"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +21,7 @@ type fbFake struct {
 	projects []string
 
 	adcOK       bool
+	noProps     bool
 	crashStatus int
 	crashBody   string
 }
@@ -45,6 +47,8 @@ func useFirebase(t *testing.T) *fbFake {
 				return
 			}
 			io.WriteString(w, `{"groups":[{"issue":{"id":"i1","title":"NPE","errorType":"FATAL"},"metrics":[{"eventsCount":"4","impactedUsersCount":"3","totalUsersCount":"100"}]}]}`)
+		case r.URL.Path == "/v1beta/accountSummaries" && f.noProps:
+			io.WriteString(w, `{}`)
 		case r.URL.Path == "/v1beta/accountSummaries":
 			io.WriteString(w, `{"accountSummaries":[{"account":"accounts/1","displayName":"Dallas","propertySummaries":[{"property":"properties/424242424","displayName":"Venus - GA4"}]}]}`)
 		default:
@@ -127,8 +131,15 @@ func TestFirebasePerAppResolution(t *testing.T) {
 		m := x.(map[string]any)
 		status[m["alias"].(string)], _ = m["status"].(string)
 	}
-	if code != 0 || status["venus"] != "mapped" || status["snake"] != "unmapped" || status["quake"] != "project-only" {
+	if code != 0 || status["venus"] != "mapped" || status["polity-now"] != "unmapped" || status["snake"] != "" || status["quake"] != "project-only" {
 		t.Fatalf("map: %v", status)
+	}
+	if !strings.Contains(mustJSON(env["warnings"]), "APPS_RETIRED_SKIPPED") {
+		t.Fatalf("retired apps are skipped with a note: %v", env["warnings"])
+	}
+	// an explicit alias still reaches a retired app
+	if env, _ = runJSON(t, "firebase", "map", "--app", "snake"); len(resultOf(t, env)["apps"].([]any)) != 1 {
+		t.Fatalf("explicit retired alias: %v", mustJSON(env))
 	}
 	// discovery lists the property ids the service account sees
 	env, code = runJSON(t, "firebase", "map", "--discover")
@@ -149,6 +160,44 @@ func TestProjectSetRejectsKeysAsFirebaseIds(t *testing.T) {
 		if code != 2 {
 			t.Fatalf("%v: want usage error, got %d %v", args, code, env["error"])
 		}
+	}
+}
+
+// G2/GA4: discovery with a service account that is not a user on any property says so explicitly.
+func TestFirebaseDiscoverNoPropertiesWarns(t *testing.T) {
+	newFixture(t)
+	t.Setenv("FIREBASE_APPS_FILE", filepath.Join(t.TempDir(), "none.json"))
+	f := useFirebase(t)
+	f.noProps = true
+	env, code := runJSON(t, "firebase", "map", "--discover")
+	if code != 0 || !strings.Contains(mustJSON(env["warnings"]), "GA4_NO_PROPERTIES") || !strings.Contains(mustJSON(env["warnings"]), "Property access management") {
+		t.Fatalf("zero properties must warn: %d %v", code, mustJSON(env))
+	}
+}
+
+// Retired registry apps are skipped by every all-apps command and stay reachable by alias.
+func TestRetiredAppsAreSkippedInAllCommands(t *testing.T) {
+	newFixture(t)
+	noPublicDates(t)
+	routes := map[string]string{}
+	for _, a := range config.Apps {
+		if a.ASCAppID != "" {
+			routes["GET /v1/apps/"+a.ASCAppID+"/analyticsReportRequests"] = `{"data":[{"id":"x","attributes":{"accessType":"ONGOING"}}]}`
+		}
+	}
+	useASC(t, routes)
+	useAnalyticsFromASC(t)
+	env, _ := runJSON(t, "reports", "apple", "analytics-setup", "--all")
+	items := mustJSON(resultOf(t, env)["items"])
+	if strings.Contains(items, `"snake"`) || strings.Contains(items, `"kmp-demo"`) || !strings.Contains(mustJSON(env["warnings"]), "APPS_RETIRED_SKIPPED") {
+		t.Fatalf("analytics-setup --all: %v %v", items, env["warnings"])
+	}
+	env, _ = runJSON(t, "apps")
+	if !strings.Contains(mustJSON(env["result"]), `"retired":true`) {
+		t.Fatalf("apps must show retired: %v", mustJSON(env["result"]))
+	}
+	if _, ok := config.Apps["snake"]; !ok || !config.Apps["snake"].Retired || !config.Apps["kmp-demo"].Retired {
+		t.Fatal("snake and kmp-demo stay in the registry, marked retired")
 	}
 }
 
