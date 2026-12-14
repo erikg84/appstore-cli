@@ -214,6 +214,8 @@ appctl stops (exit 5, error HUMAN_ACTION_REQUIRED, result.blocked and error.next
   PLAY BULK REPORTS (GCS 403)   Play Console > Users and permissions > the service account > Account permissions > "View app information and
                             download bulk reports (read-only)"; save and wait. Until then installs, acquisition, crash, earnings and sales
                             reports fail with HUMAN_ACTION_REQUIRED; appctl diagnose --store google (check play.reports_bucket) names the grant.
+  PLAY VITALS (403)         same screen, tick "View app quality information (read-only)"; until then appctl vitals --store android fails
+                            with HUMAN_ACTION_REQUIRED.
 Then continue: appctl release resume <run-id> --yes (or the command named in result.blocked.resume_command).
 ```
 
@@ -6819,6 +6821,96 @@ SEE ALSO
   appctl help troubleshooting-index
 ```
 
+### appctl vitals
+
+```text
+appctl vitals - Play vitals (crash, ANR, startup, rendering, wakeups) and iOS performance/diagnostics, read-only
+
+Reads store-side quality data for one app, read-only.
+
+GOOGLE (Play Developer Reporting API, needs the Play Console grant "View app quality information"):
+  --metric crash | anr | startup | rendering | wakeups | wakelocks   (default crash)
+  result.google.latest is the newest day with data; points[] is the daily series over --days (default 28). Rates are fractions
+  (0.0123 = 1.23%). Play marks an app as bad behavior above 1.09% user-perceived crash rate and 0.47% user-perceived ANR rate.
+APPLE (App Store Connect perfPowerMetrics and diagnosticSignatures of the newest build):
+  --metric launch | hangs | disk | memory | battery | termination | animation   (default: all)
+  result.apple.metrics holds the newest point per metric (value, unit, percentile, goal); diagnostic_signatures lists the top signatures.
+Without --store the store follows --metric; with neither, both stores are read and one failing store makes the run partial (exit 7).
+No data (too few users, no build) is VITALS_UNAVAILABLE; a missing Play grant is HUMAN_ACTION_REQUIRED with the console step.
+
+WHEN TO USE
+  Is the app healthy on the stores: crash and ANR rates on Play, launch/hang/disk metrics on iOS.
+
+PREREQUISITES
+  - Play: the service account has Play Console permission "View app quality information (read-only)"
+  - Apple: the ASC key can read the app (perfPowerMetrics needs enough users)
+
+USAGE
+  appctl vitals <app> [flags]
+
+FLAGS
+  --days                         int       Window in days (Google series) (default 28)
+  --metric                       string    Google: crash|anr|startup|rendering|wakeups|wakelocks; Apple: launch|hangs|disk|memory|battery|termination|animation
+  --store                        string    Store: Store: apple|ios, google|android|play, or all|both (default both; follows --metric)
+
+EXIT CODES
+  0  ok           The command succeeded (verdict pass, or warn with only informational warnings).
+  1  failure      Generic or unclassified failure; read error.code and error.message.
+  2  usage        Bad flags, arguments or unsupported flag combination. Nothing was sent to a store.
+  3  not_found    Unknown app alias, missing App Store Connect id / Play package, or the target version/track does not exist.
+  4  auth         Credentials are missing, invalid, expired, or lack the role/permission.
+  5  precondition A state guard refused the action: version/build/track in the wrong state, missing metadata, signing problem...
+  6  upstream     Transient store/network problem (5xx, rate limit, timeout). Safe to retry with backoff.
+  7  partial      Some parts succeeded and some failed (e.g. one store of a multi-store read). verdict is warn; see warnings[].
+
+JSON OUTPUT (-o json: one envelope on stdout; command data is `result`)
+  result.app: string
+  result.google: object (optional)
+  result.apple: object (optional)
+  result.stores: [object]
+
+EXAMPLES
+  appctl vitals cabinet-doors --metric crash --days 28
+  appctl vitals cabinet-doors --store ios
+  appctl vitals weekend-playbook --metric anr -o json
+  appctl vitals cabinet-doors --metric crash --days 28
+  appctl vitals cabinet-doors --store ios
+  appctl vitals weekend-playbook --metric anr -o json
+  appctl vitals cabinet-doors --store ios --metric crash
+      # fails USAGE_ERROR: crash is a Google metric  [FAILURE SCENARIO]
+
+COMMON ERRORS
+  VITALS_UNAVAILABLE                   exit 5  Store vitals are not available for this app.
+      fix: too few users or no data in the window: try more --days, or wait
+  HUMAN_ACTION_REQUIRED                exit 5  The run is paused: only the human owner can do the next step.
+      fix: grant 'View app quality information (read-only)' in Play Console (help human-steps)
+  UNKNOWN_APP                          exit 3  The app alias, Play package or App Store Connect id is not configured.
+      fix: Use an alias from `appctl apps` (or a Play package / ASC id of a configured app).
+  PLAY_AUTH_FAILED                     exit 4  Google rejected the service-account credentials.
+      fix: Create/download a fresh key for the service account (a human action) and point PLAY_KEY_FILE at it.
+  ASC_AUTH_403                         exit 4  The App Store Connect key lacks the role/access for this request (403).
+      fix: Use a key with the needed role (reads: Developer; submit/delete/TestFlight management: App Manager or Admin; reports: Finance).
+  USAGE_ERROR                          exit 2  Bad flags, arguments or command.
+      fix: Correct the command line using `appctl capabilities --command "<command>"`.
+  (every code: appctl errors; guide: appctl help troubleshooting-index)
+
+SIDE EFFECTS
+  - None: read-only.
+
+UNDO
+  Nothing to undo.
+
+NOTES
+  Read-only: Play Developer Reporting API queries and App Store Connect perfPowerMetrics/diagnosticSignatures.
+
+SEE ALSO
+  firebase metrics
+  history
+  help vitals
+  appctl capabilities --command "vitals"
+  appctl help troubleshooting-index
+```
+
 ## Error catalog
 
 Exit codes: 0 ok, 1 failure, 2 usage, 3 not found, 4 auth, 5 precondition/human step, 6 upstream (retry), 7 partial.
@@ -7903,7 +7995,7 @@ Exit codes: 0 ok, 1 failure, 2 usage, 3 not found, 4 auth, 5 precondition/human 
 
 Generated by `appctl docs --coverage` (also `appctl help coverage`). Every manual step of the Weekend Playbook 1.1.0 and Cabinet Doors 5.0.1 releases maps to an appctl command and a test; `TestCoverageAndFrictions` fails if a row points to a command, flag or test that does not exist.
 
-Rows: 77
+Rows: 79
 
 | Platform | Manual step | appctl | Test | Status |
 |---|---|---|---|---|
@@ -7975,6 +8067,8 @@ Rows: 77
 | ANDROID | Play reviews only cover ~7 days; warn and point to the Play Console web UI | `appctl reviews list --store android` | `TestReviewsPlayWindowWarning` | codified |
 | ANDROID | Per-app Firebase project and GA4 property (registry, profile or env), used by firebase metrics|crashes|revenue | `appctl firebase map` | `TestFirebasePerAppResolution` | codified |
 | ANDROID | Revenue and engagement from GA4 for one app | `appctl firebase revenue` | `TestFirebasePerAppResolution` | codified |
+| ANDROID | Play vitals: crash, ANR, slow start, slow rendering, wakeups (Play Developer Reporting API) | `appctl vitals --metric crash` | `TestVitalsPlayAndApple` | codified |
+| IOS | iOS performance metrics and diagnostic signatures (ASC perfPowerMetrics, diagnosticSignatures) | `appctl vitals --store ios` | `TestVitalsPlayAndApple` | codified |
 | BOTH | Which hosts run which build, and which are behind main | `appctl self status --hosts` | `TestSelfStatus` | codified |
 | BOTH | Long builds exceed tool timeouts: tracked background jobs, never pkill | `appctl jobs cancel` | `TestJobs` | codified |
 | BOTH | Run a build/sign/release detached and collect it later | `appctl release run --detach` | `TestJobs` | codified |
@@ -8011,4 +8105,5 @@ Rows: 77
 | 20 | creds push to mac-studio failed its sha256 check although the copy was fine: sha256sum there is /sbin/sha256sum, not GNU coreutils, and its output was not a bare digest | hashing on the host tries shasum -a 256, sha256sum, openssl dgst -sha256 and sha256 in order and accepts the first output that contains a 64-hex digest in any format (hash  file, SHA256 (file) = hash, spaced certutil); if none does the push fails naming the tools tried and removes the copy | `appctl self creds push` | `TestCredsHashToolFormats` |
 | 21 | creds push still failed its sha256 check on mac-studio after the tool fix: the runner redacts every captured line and blanked the 64-hex digest the script echoed, so the comparison never saw a digest (same class as the 40-hex commit ids); tests passed because the fakes skipped redaction | digests are compared ON the host (the expected value goes into the script, it is not a secret) and only SHA_OK/SHA_BAD/NOHASH come back, on POSIX and Windows (certutil compare inside the .cmd); no long token is parsed from captured output anywhere (commit ids are 12 chars); the fleet and creds fakes now apply redact.Text to captured output so this class fails in tests | `appctl self creds push` | `TestCapturedOutputTokensSurviveRedaction` |
 | 22 | Play installs, acquisition, crash, earnings and sales reports failed with an opaque GCS 403 (UPSTREAM_REJECTED): the service account lacks the Play Console grant 'View app information and download bulk reports' | every Play report command maps the bucket 403/401 to HUMAN_ACTION_REQUIRED with the exact console step and next actions; appctl diagnose --store google has a play.reports_bucket check that names the missing grant (storage.objects.list); the step is in help human-steps | `appctl reports play files` | `TestPlayReportsForbiddenIsHumanAction` |
+| 23 | Play vitals returned 403 from the Reporting API and nobody knew which Play Console permission was missing | appctl vitals maps the 403 to HUMAN_ACTION_REQUIRED naming 'View app quality information (read-only)' with the console path; no-data and unknown-package answers are VITALS_UNAVAILABLE, and in a two-store read one failing store is a partial result (exit 7) instead of hiding the other store | `appctl vitals` | `TestVitalsFailuresAreClear` |
 

@@ -192,6 +192,8 @@ appctl stops (exit 5, error HUMAN_ACTION_REQUIRED, result.blocked and error.next
   PLAY BULK REPORTS (GCS 403)   Play Console > Users and permissions > the service account > Account permissions > "View app information and
                             download bulk reports (read-only)"; save and wait. Until then installs, acquisition, crash, earnings and sales
                             reports fail with HUMAN_ACTION_REQUIRED; appctl diagnose --store google (check play.reports_bucket) names the grant.
+  PLAY VITALS (403)         same screen, tick "View app quality information (read-only)"; until then appctl vitals --store android fails
+                            with HUMAN_ACTION_REQUIRED.
 Then continue: appctl release resume <run-id> --yes (or the command named in result.blocked.resume_command).
 `)},
 	"new-app-onboarding": {"new-app-onboarding", "Onboarding a new app", static(`

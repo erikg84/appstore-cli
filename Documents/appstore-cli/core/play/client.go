@@ -23,6 +23,8 @@ type Client struct {
 	reporting        *reporting.Service
 	tokenSource      oauth2.TokenSource
 	developerAccount string
+	reportHTTP       *http.Client // authenticated client for the raw Reporting API calls (vitals)
+	reportBase       string       // test seam: replaces https://playdeveloperreporting.googleapis.com
 }
 
 func NewClient(serviceAccountFile string) (*Client, error) {
@@ -62,6 +64,7 @@ func NewClient(serviceAccountFile string) (*Client, error) {
 		service:          svc,
 		reporting:        rptSvc,
 		tokenSource:      ts,
+		reportHTTP:       httpClient,
 		developerAccount: strings.TrimSpace(os.Getenv("PLAY_DEVELOPER_ACCOUNT")),
 	}, nil
 }

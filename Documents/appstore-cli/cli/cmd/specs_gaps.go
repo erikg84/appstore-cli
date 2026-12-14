@@ -9,4 +9,10 @@ func init() {
 			{Cmd: "appctl firebase map --app nosuchapp", Note: "fails UNKNOWN_APP", Fail: true}},
 		Errors: map[string]string{apperr.CodeFirebaseProjectUnmapped: "map the app with appctl project set <app> --firebase-project <id> --ga4-property <id> --yes"},
 		See:    []string{"firebase metrics", "project set", "apps"}})
+	regHelp("vitals", helpSpec{When: "Is the app healthy on the stores: crash and ANR rates on Play, launch/hang/disk metrics on iOS.",
+		Prereqs: []string{"Play: the service account has Play Console permission \"View app quality information (read-only)\"", "Apple: the ASC key can read the app (perfPowerMetrics needs enough users)"},
+		Examples: []helpEx{{Cmd: "appctl vitals cabinet-doors --metric crash --days 28"}, {Cmd: "appctl vitals cabinet-doors --store ios"}, {Cmd: "appctl vitals weekend-playbook --metric anr -o json"},
+			{Cmd: "appctl vitals cabinet-doors --store ios --metric crash", Note: "fails USAGE_ERROR: crash is a Google metric", Fail: true}},
+		Errors: map[string]string{apperr.CodeVitalsUnavailable: "too few users or no data in the window: try more --days, or wait", apperr.CodeHumanActionRequired: "grant 'View app quality information (read-only)' in Play Console (help human-steps)"},
+		See:    []string{"firebase metrics", "history", "help vitals"}})
 }
