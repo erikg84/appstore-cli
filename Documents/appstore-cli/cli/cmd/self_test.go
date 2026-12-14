@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"errors"
+	"github.com/dallaslabs/appctl/core/redact"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,7 +12,7 @@ import (
 	"testing"
 )
 
-const testSHA = "0123456789abcdef0123456789abcdef01234567"
+const testSHA = "0123456789ab"
 
 type fakeHost struct {
 	kind        string // "linux" | "windows" | "freebsd" | "dead"
@@ -160,6 +161,12 @@ func useFleet(t *testing.T, hosts map[string]*fakeHost) (*fleetFake, string) {
 				}
 			}
 		}
+		// the real runner redacts every captured line; the fake must too, or a parser that needs a long token passes here and fails live
+		lines := strings.Split(r.Tail, "\n")
+		for i, l := range lines {
+			lines[i] = redact.Text(l)
+		}
+		r.Tail = strings.Join(lines, "\n")
 		return r, err
 	}
 	t.Cleanup(func() { goLookup, runProc, knownSourceDirs = oldGo, oldRun, oldKnown })
@@ -574,7 +581,7 @@ func TestSelfWindows(t *testing.T) {
 func TestSelfWindowsPolicyBlockAndDiagnostics(t *testing.T) {
 	newFixture(t)
 	ff, src := useFleet(t, map[string]*fakeHost{
-		"sac":   {kind: "windows", sac: true, winBlock: true, winVersion: "appctl version dev commit 3333333333333333333333333333333333333333", winWhere: `C:\Users\u\.cargo\bin\appctl.exe`, winFiles: map[string]bool{`C:\Users\u\.cargo\bin\appctl.exe`: true}},
+		"sac":   {kind: "windows", sac: true, winBlock: true, winVersion: "appctl version dev commit 333333333333", winWhere: `C:\Users\u\.cargo\bin\appctl.exe`, winFiles: map[string]bool{`C:\Users\u\.cargo\bin\appctl.exe`: true}},
 		"flaky": {kind: "windows", winFail: "verify-help", winWhere: `C:\Users\u\.cargo\bin\appctl.exe`, winFiles: map[string]bool{`C:\Users\u\.cargo\bin\appctl.exe`: true}},
 	})
 	dist := t.TempDir()
@@ -640,7 +647,7 @@ func TestCleanSSHNoiseAndExitStatus(t *testing.T) {
 func TestSelfStatus(t *testing.T) {
 	newFixture(t)
 	cur := kvOut("/home/u", "/home/u/.local/bin/appctl", "-", "yes", curVer())
-	old := kvOut("/home/u", "/home/u/.local/bin/appctl", "-", "yes", "appctl version dev commit 1111111111111111111111111111111111111111")
+	old := kvOut("/home/u", "/home/u/.local/bin/appctl", "-", "yes", "appctl version dev commit 111111111111")
 	none := "HOME_DIR=/home/u\nINSTALLED_PATH=/home/u/.local/bin/appctl\nINSTALLED_VERSION=\nLOGIN_BASH=\n"
 	shadow := kvOut("/home/u", "/usr/local/bin/appctl", "-", "no", curVer())
 	_, src := useFleet(t, map[string]*fakeHost{

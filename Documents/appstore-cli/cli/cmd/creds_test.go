@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/dallaslabs/appctl/core/redact"
 )
 
 type credHost struct {
@@ -31,6 +33,14 @@ type credFleet struct {
 	mu    sync.Mutex
 	hosts map[string]*credHost
 	log   []string
+}
+
+// shaVerdict emulates the host-side comparison: only a verdict line leaves the host.
+func shaVerdict(name, want, content string) string {
+	if sumOf(content) == want {
+		return "SHA_OK " + name
+	}
+	return "SHA_BAD " + name
 }
 
 func sumOf(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
@@ -62,17 +72,19 @@ func useCredsSource(t *testing.T) {
 }
 
 var (
-	reChmod = regexp.MustCompile(`chmod 600 "\$K/([^"]+)"`)
-	reWinH  = regexp.MustCompile(`keys\\([^"]+)" SHA256`)
-	reExp   = regexp.MustCompile(`export ([A-Z_]+)=`)
-	reSetx  = regexp.MustCompile(`setx ([A-Z_]+) `)
+	reChmod   = regexp.MustCompile(`chmod 600 "\$K/([^"]+)"`)
+	reWinH    = regexp.MustCompile(`keys\\([^"]+)" SHA256`)
+	reWinWant = regexp.MustCompile(`"!H!"=="([0-9a-f]{64})"`)
+	reChk     = regexp.MustCompile(`chk '([^']+)' '([0-9a-f]{64})'`)
+	reExp     = regexp.MustCompile(`export ([A-Z_]+)=`)
+	reSetx    = regexp.MustCompile(`setx ([A-Z_]+) `)
 )
 
 func useCredFleet(t *testing.T, hosts map[string]*credHost) *credFleet {
 	t.Helper()
 	cf := &credFleet{hosts: hosts}
 	old, oldGo := runProc, goLookup
-	runProc = func(ctx context.Context, s procSpec) (procResult, error) {
+	inner := func(ctx context.Context, s procSpec) (procResult, error) {
 		cf.mu.Lock()
 		defer cf.mu.Unlock()
 		cf.log = append(cf.log, s.Name+" "+strings.Join(s.Args, " "))
@@ -118,6 +130,16 @@ func useCredFleet(t *testing.T, hosts map[string]*credHost) *credFleet {
 		}
 		return procResult{}, nil
 	}
+	// like the real runner, every captured line passes through redact.Text: a digest echoed by a script would be blanked
+	runProc = func(ctx context.Context, s procSpec) (procResult, error) {
+		r, err := inner(ctx, s)
+		lines := strings.Split(r.Tail, "\n")
+		for i, l := range lines {
+			lines[i] = redact.Text(l)
+		}
+		r.Tail = strings.Join(lines, "\n")
+		return r, err
+	}
 	t.Cleanup(func() { runProc, goLookup = old, oldGo })
 	return cf
 }
@@ -156,8 +178,8 @@ func (cf *credFleet) posix(h *credHost, sc string) (procResult, error) {
 		return procResult{Tail: "PREP_OK"}, nil
 	case strings.Contains(sc, "appctl-creds-op: finalize"):
 		var out []string
-		for _, m := range reChmod.FindAllStringSubmatch(sc, -1) {
-			out = append(out, "SHA "+m[1]+"="+sumOf(h.files[".config/appctl/keys/"+m[1]]))
+		for _, m := range reChk.FindAllStringSubmatch(sc, -1) {
+			out = append(out, shaVerdict(m[1], m[2], h.files[".config/appctl/keys/"+m[1]]))
 		}
 		if h.env == nil {
 			h.env = map[string]bool{}
@@ -226,8 +248,9 @@ func (cf *credFleet) win(h *credHost, cmd string) (procResult, error) {
 			return procResult{Tail: "STEP=acl RC=0"}, nil
 		case strings.Contains(body, "certutil"):
 			var out []string
-			for _, m := range reWinH.FindAllStringSubmatch(body, -1) {
-				out = append(out, "SHA "+m[1]+"="+sumOf(h.files[".config/appctl/keys/"+m[1]]))
+			names, wants := reWinH.FindAllStringSubmatch(body, -1), reWinWant.FindAllStringSubmatch(body, -1)
+			for i, m := range names {
+				out = append(out, shaVerdict(m[1], wants[i][1], h.files[".config/appctl/keys/"+m[1]]))
 			}
 			if h.env == nil {
 				h.env = map[string]bool{}
@@ -467,6 +490,15 @@ func TestCredsScriptsOnRealShell(t *testing.T) {
 		{Name: "ASC_KEY_ID", Store: "apple", Value: "KEY1"}, {Name: "ASC_ISSUER_ID", Store: "apple", Value: "iss-1"},
 	}
 	google := []credItem{{Name: "PLAY_KEY_FILE", Store: "google", File: true, Remote: "play-service-account.json", Local: mk("p.json", secretPlay)}}
+	wantOf := func(items []credItem) map[string]string {
+		m := map[string]string{}
+		for _, it := range items {
+			if it.File {
+				m[it.Remote], _ = sha256File(it.Local)
+			}
+		}
+		return m
+	}
 	push := func(items []credItem) string {
 		run(posixPrepScript())
 		for _, it := range items {
@@ -475,11 +507,11 @@ func TestCredsScriptsOnRealShell(t *testing.T) {
 				_ = os.WriteFile(filepath.Join(home, ".config/appctl/keys", it.Remote), b, 0o644) // scp would use the umask
 			}
 		}
-		return run(posixFinalizeScript(items))
+		return run(posixFinalizeScript(items, wantOf(items)))
 	}
 	out := push(apple)
 	sum, _ := sha256File(apple[0].Local)
-	if !strings.Contains(out, "SHA asc-key.p8="+sum) || strings.Count(out, "WIRE_ADDED") != 3 {
+	if strings.Contains(out, sum) || redact.Text(out) != out || !strings.Contains(out, "SHA_OK asc-key.p8") || strings.Count(out, "WIRE_ADDED") != 3 {
 		t.Fatalf("finalize output: %s", out)
 	}
 	mode := func(rel string) os.FileMode {
@@ -627,7 +659,38 @@ func TestCredsHashToolFormats(t *testing.T) {
 		t.Fatal("malformed output must not parse as a digest")
 	}
 	spaced := strings.Join(regexp.MustCompile("..").FindAllString(want, -1), " ")
-	if digestOf(spaced) != want || parseSHAs("SHA k.p8=" + strings.ToUpper(want))["k.p8"] != want {
+	if digestOf(spaced) != want || parseSHAResults("SHA_OK k.p8\nSHA_BAD z\nNOHASH y")["k.p8"] != "ok" {
 		t.Fatal("spaced (old certutil) and upper-case digests must normalize")
+	}
+}
+
+// Friction 21: captured output goes through redact.Text, which blanks any 40+ character token. Everything the
+// code parses from a host must therefore be short, and digests must be compared on the host.
+func TestCapturedOutputTokensSurviveRedaction(t *testing.T) {
+	digest := sumOf("x")
+	if redact.Text("SHA k="+digest) == "SHA k="+digest {
+		t.Fatal("premise: a 64-hex digest is redacted in captured output")
+	}
+	for _, line := range []string{"SHA_OK asc-key.p8", "SHA_BAD asc-key.p8", "NOHASH play-service-account.json", "STEP=acl RC=0", "WIRE_ADDED /home/u/.zshenv", "VERSION=1.4.0 (abc123def456)", "abc123def456"} {
+		if redact.Text(line) != line {
+			t.Errorf("a token the code parses is mangled by redaction: %q -> %q", line, redact.Text(line))
+		}
+	}
+	if !gitSHA.MatchString("abc123def456") || len("abc123def456") >= 40 {
+		t.Fatal("commit ids must stay under 40 characters")
+	}
+	// a wrong expectation is reported by the host as SHA_BAD, never echoed
+	dir := t.TempDir()
+	p := filepath.Join(dir, "k")
+	_ = os.WriteFile(p, []byte(secretKeyText), 0o600)
+	home := t.TempDir()
+	c := exec.Command("bash", "-s")
+	c.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
+	items := []credItem{{Name: "PLAY_KEY_FILE", Store: "google", File: true, Remote: "play-service-account.json", Local: p}}
+	script := posixPrepScript() + "cp " + p + " \"$HOME/.config/appctl/keys/play-service-account.json\"\n" + posixFinalizeScript(items, map[string]string{"play-service-account.json": sumOf("other")})
+	c.Stdin = strings.NewReader(script)
+	out, err := c.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "SHA_BAD play-service-account.json") || strings.Contains(string(out), sumOf(secretKeyText)) {
+		t.Fatalf("%v %s", err, out)
 	}
 }

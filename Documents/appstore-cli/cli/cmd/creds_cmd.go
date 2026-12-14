@@ -202,13 +202,16 @@ echo "PREP_OK"
 
 // posixFinalizeScript sets modes, reports sha256 of each copied file, rewrites the sections of the pushed
 // stores in ~/.config/appctl/env (other stores' sections are kept) and wires the env file idempotently.
-func posixFinalizeScript(items []credItem) string {
+func posixFinalizeScript(items []credItem, want map[string]string) string {
 	var b strings.Builder
 	b.WriteString("# appctl-creds-op: finalize\nset -e\numask 077\nD=\"$HOME/.config/appctl\"\nK=\"$D/keys\"\nchmod 700 \"$D\" \"$K\"\n")
 	b.WriteString(posixHashFunc)
+	// The comparison happens here and only SHA_OK/SHA_BAD/NOHASH leave the host: captured output passes through
+	// redact.Text, which blanks any 40+ character token, so a digest echoed back is unreadable (friction 21).
+	b.WriteString(`chk() { got=$(hashf "$K/$1"); case "$got" in NOHASH*) echo "NOHASH $1";; *) if [ "$got" = "$2" ]; then echo "SHA_OK $1"; else echo "SHA_BAD $1"; fi;; esac; }` + "\n")
 	for _, it := range items {
 		if it.File {
-			fmt.Fprintf(&b, "chmod 600 \"$K/%s\"; echo \"SHA %s=$(hashf \"$K/%s\")\"\n", it.Remote, it.Remote, it.Remote)
+			fmt.Fprintf(&b, "chmod 600 \"$K/%s\"; chk '%s' '%s'\n", it.Remote, it.Remote, strings.ToLower(want[it.Remote]))
 		}
 	}
 	b.WriteString("touch \"$D/env\"; chmod 600 \"$D/env\"\n")
@@ -317,12 +320,13 @@ echo STEP=acl RC=%errorlevel%
 `
 }
 
-func winFinalizeScript(items []credItem) string {
+func winFinalizeScript(items []credItem, want map[string]string) string {
 	var b strings.Builder
-	b.WriteString("@echo off\r\nsetlocal\r\nset \"D=%USERPROFILE%\\.config\\appctl\"\r\n")
+	b.WriteString("@echo off\r\nsetlocal enabledelayedexpansion\r\nset \"D=%USERPROFILE%\\.config\\appctl\"\r\n")
 	for _, it := range items {
 		if it.File {
-			fmt.Fprintf(&b, "for /f \"skip=1 tokens=*\" %%%%h in ('certutil -hashfile \"%%D%%\\keys\\%s\" SHA256 ^| findstr /v /c:\"CertUtil\"') do echo SHA %s=%%%%h\r\n", it.Remote, it.Remote)
+			fmt.Fprintf(&b, "set \"H=\"\r\nfor /f \"skip=1 tokens=*\" %%%%h in ('certutil -hashfile \"%%D%%\\keys\\%s\" SHA256 ^| findstr /v /c:\"CertUtil\"') do if not defined H set \"H=%%%%h\"\r\n", it.Remote)
+			fmt.Fprintf(&b, "set \"H=!H: =!\"\r\nif not defined H (echo NOHASH %s) else if /i \"!H!\"==\"%s\" (echo SHA_OK %s) else (echo SHA_BAD %s)\r\n", it.Remote, strings.ToLower(want[it.Remote]), it.Remote, it.Remote)
 		}
 	}
 	for _, s := range storesOf(items) {
@@ -419,14 +423,21 @@ func parseLive(tail string) (live []credsLive, appctlMissing bool) {
 	return
 }
 
-func parseSHAs(tail string) map[string]string {
+// parseSHAResults reads the host-side comparison: name -> "ok" | "bad" | "nohash".
+func parseSHAResults(tail string) map[string]string {
 	m := map[string]string{}
 	for _, l := range strings.Split(tail, "\n") {
-		l = strings.TrimSpace(l)
-		if strings.HasPrefix(l, "SHA ") {
-			if i := strings.Index(l, "="); i > 4 {
-				m[l[4:i]] = digestOf(l[i+1:])
-			}
+		f := strings.Fields(l)
+		if len(f) != 2 {
+			continue
+		}
+		switch f[0] {
+		case "SHA_OK":
+			m[f[1]] = "ok"
+		case "SHA_BAD":
+			m[f[1]] = "bad"
+		case "NOHASH":
+			m[f[1]] = "nohash"
 		}
 	}
 	return m
@@ -596,18 +607,18 @@ func credsPushOne(ctx context.Context, host string, items []credItem, o credsOpt
 		}
 	}
 	if win {
-		r, err = winScriptRun(ctx, host, "appctl-creds-finalize.cmd", winFinalizeScript(items))
+		r, err = winScriptRun(ctx, host, "appctl-creds-finalize.cmd", winFinalizeScript(items, want))
 	} else {
-		r, err = hostRun(ctx, host, posixFinalizeScript(items))
+		r, err = hostRun(ctx, host, posixFinalizeScript(items, want))
 	}
 	if err != nil {
 		return fail("finalize: " + oneLine(r.Tail+" "+err.Error(), 300))
 	}
-	got := parseSHAs(r.Tail)
-	for name, sum := range want {
-		if got[name] != sum {
+	got := parseSHAResults(r.Tail)
+	for name := range want {
+		if got[name] != "ok" {
 			credsRollbackFiles(ctx, host, items, win)
-			if strings.Contains(r.Tail, "NOHASH") {
+			if got[name] == "nohash" {
 				return fail("no sha256 tool on the host produced a valid 64-hex digest for " + name + " (tried shasum -a 256, sha256sum, openssl dgst -sha256, sha256); the copy was removed")
 			}
 			return fail("sha256 of the copied key " + name + " differs from the local file (or could not be computed); the copy was removed")
