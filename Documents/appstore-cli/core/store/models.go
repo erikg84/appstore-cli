@@ -5,6 +5,9 @@ type AppSummary struct {
 	Name        string `json:"name"`
 	ASCID       string `json:"ascId,omitempty"`
 	PlayPackage string `json:"playPackage,omitempty"`
+	// FirebaseProject / GA4Property are the ids `appctl firebase ...` resolves for the app (ids only).
+	FirebaseProject string `json:"firebaseProject,omitempty"`
+	GA4Property     string `json:"ga4Property,omitempty"`
 }
 
 type Version struct {

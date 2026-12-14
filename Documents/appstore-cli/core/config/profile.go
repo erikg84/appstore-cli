@@ -61,6 +61,9 @@ type Profile struct {
 	Notes     []string          `json:"notes,omitempty"`
 	Source    string            `json:"source,omitempty"` // seed | file (not persisted)
 	LastScan  string            `json:"last_scan,omitempty"`
+	// FirebaseProject / GA4Property override the registry for `appctl firebase ...` (ids only, never keys).
+	FirebaseProject string `json:"firebase_project,omitempty"`
+	GA4Property     string `json:"ga4_property,omitempty"`
 	// CommitIgnore are path patterns (glob, matched against the path and its base name)
 	// that `release run --commit-dirty` never commits (build outputs).
 	CommitIgnore []string `json:"commit_ignore,omitempty"`

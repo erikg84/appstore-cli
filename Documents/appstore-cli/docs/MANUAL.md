@@ -342,6 +342,7 @@ By error code:
   ERROR_CODE_NOT_FOUND                       Use `appctl errors` to list codes, or `appctl errors --match "<text>"` to search by pasted error text.
   FIREBASE_API_ERROR                         Fix the permission or linkage named in the message, then retry.
   FIREBASE_AUTH_ERROR                        Set FIREBASE_PROJECT_ID, grant the service account Firebase Viewer (and Analytics/Crashlytics read), enable the APIs.
+  FIREBASE_PROJECT_UNMAPPED                  appctl project set <app> --firebase-project <project-id> --ga4-property <numeric-id> --yes   (ids only, never API keys).
   GIT_DIRTY_TREE                             Commit or stash the changes, or build with --clean-clone so only committed HEAD is built.
   GIT_PUSH_REFUSED                           Commit locally only (omit --push) and push by hand if the owner agrees.
   HOST_UNREACHABLE                           Check the alias exists in ~/.ssh/config and the host is on; retry.
@@ -406,6 +407,7 @@ By error code:
   VERSION_NOT_EDITABLE                       If it is in review, wait (or cancel the submission in App Store Connect).
   VERSION_NOT_FOUND                          Use a version string from `appctl versions <app>`.
   VERSION_SOURCE_UNPARSEABLE                 Correct the path with `appctl project set <app> --gradle-file ...` / `--xcconfig ...`.
+  VITALS_UNAVAILABLE                         Wait until the app has enough users in the window, or pick another --days/--metric.
 ```
 
 ## Commands
@@ -607,6 +609,8 @@ JSON OUTPUT (-o json: one envelope on stdout; command data is `result`)
   result.name: string
   result.ascId: string (optional)
   result.playPackage: string (optional)
+  result.firebaseProject: string (optional)
+  result.ga4Property: string (optional)
 
 EXAMPLES
   appctl apps
@@ -1502,7 +1506,9 @@ appctl firebase - Firebase Analytics, Crashlytics, and revenue data
 
 Access Firebase app health data.
 
-Requires FIREBASE_PROJECT_ID env var and a service account (PLAY_KEY_FILE)
+Each app resolves its own Firebase project and GA4 property (appctl firebase map): APPCTL_FIREBASE_PROJECT_<ALIAS> /
+APPCTL_GA4_PROPERTY_<ALIAS>, then the project profile (appctl project set <app> --firebase-project --ga4-property), then the
+registry, then FIREBASE_PROJECT_ID. Needs a service account (PLAY_KEY_FILE)
 with the following roles:
   - Firebase Analytics Viewer
   - Firebase Crashlytics Viewer
@@ -1513,6 +1519,7 @@ USAGE
 
 SUBCOMMANDS
   crashes            Crash report: top issues, affected users, crash-free rate
+  map                Which Firebase project and GA4 property each app resolves to (--discover lists visible GA4 properties)
   metrics            App health metrics: DAU, MAU, crash-free rate, ARPU
   revenue            Revenue breakdown: IAP, ads, subscriptions
 
@@ -1526,7 +1533,7 @@ SEE ALSO
 ```text
 appctl firebase crashes - Crash report: top issues, affected users, crash-free rate
 
-Crash report: top issues, affected users and the crash-free rate. Data comes from Firebase/GA4 for the app's linked project (registry FirebaseProjectID, GA4PropertyID). Read-only.
+Crash report: top issues, affected users and the crash-free rate. Data comes from Firebase/GA4 for the app's own project and property (appctl firebase map shows what resolves: env, profile, registry). Read-only.
 
 WHEN TO USE
   Checking app health after a release.
@@ -1558,16 +1565,18 @@ JSON OUTPUT (-o json: one envelope on stdout; command data is `result`)
 EXAMPLES
   appctl firebase crashes --app iss-spotter
   appctl firebase crashes --app iss-spotter --days 7 --output json
-  appctl firebase crashes cabinet-doors
-  appctl firebase crashes cabinet-doors -o json
-  appctl firebase crashes nosuchapp
-      # fails UNKNOWN_APP or NO_FIREBASE_PROJECT  [FAILURE SCENARIO]
+  appctl firebase crashes --app cabinet-doors
+  appctl firebase crashes --app cabinet-doors -o json
+  appctl firebase crashes --app snake
+      # fails FIREBASE_PROJECT_UNMAPPED: no Firebase project is mapped for the app (appctl firebase map)  [FAILURE SCENARIO]
 
 COMMON ERRORS
   FIREBASE_AUTH_ERROR                  exit 4  The Firebase client could not be created or authorised.
       fix: Set FIREBASE_PROJECT_ID, grant the service account Firebase Viewer (and Analytics/Crashlytics read), enable the APIs.
   CRASHLYTICS_ERROR                    exit 1  A Crashlytics query failed.
       fix: Enable the Crashlytics export / grant access, then retry.
+  FIREBASE_PROJECT_UNMAPPED            exit 5  The app has no Firebase project (or GA4 property) mapped, so Firebase reads cannot be aimed at it.
+      fix: appctl project set <app> --firebase-project <project-id> --ga4-property <numeric-id> --yes   (ids only, never API keys).
   USAGE_ERROR                          exit 2  Bad flags, arguments or command.
       fix: Correct the command line using `appctl capabilities --command "<command>"`.
   (every code: appctl errors; guide: appctl help troubleshooting-index)
@@ -1579,9 +1588,75 @@ UNDO
   Nothing to undo.
 
 SEE ALSO
+  firebase map
   diagnose
   release verify
   appctl capabilities --command "firebase crashes"
+  appctl help troubleshooting-index
+```
+
+### appctl firebase map
+
+```text
+appctl firebase map - Which Firebase project and GA4 property each app resolves to (--discover lists visible GA4 properties)
+
+Shows, for every app (or --app), the Firebase project id and the GA4 property that firebase metrics|crashes|revenue will use, and
+where each came from (env, profile, registry). Ids only, never keys. --discover additionally asks the Analytics Admin API which GA4
+properties the service account (PLAY_KEY_FILE) can see, read-only, so the numeric id can be copied into
+appctl project set <app> --ga4-property <id> --yes.
+
+WHEN TO USE
+  Before firebase metrics|crashes|revenue, or to see which apps still have no Firebase project or GA4 property.
+
+USAGE
+  appctl firebase map [flags]
+
+FLAGS
+  -a, --app                      string    Only this app alias
+  --discover                     bool      Also list the GA4 properties the service account can see (read-only network call)
+
+EXIT CODES
+  0  ok           The command succeeded (verdict pass, or warn with only informational warnings).
+  1  failure      Generic or unclassified failure; read error.code and error.message.
+  2  usage        Bad flags, arguments or unsupported flag combination. Nothing was sent to a store.
+  3  not_found    Unknown app alias, missing App Store Connect id / Play package, or the target version/track does not exist.
+
+JSON OUTPUT (-o json: one envelope on stdout; command data is `result`)
+  result.apps: [object]
+  result.ga4_properties: [object] (optional)
+  result.discovered: bool
+
+EXAMPLES
+  appctl firebase map
+  appctl firebase map --app venus -o json
+  appctl firebase map --discover
+  appctl firebase map
+  appctl firebase map --app venus -o json
+  appctl firebase map --discover
+      # also lists the GA4 properties the service account can see
+  appctl firebase map --app nosuchapp
+      # fails UNKNOWN_APP  [FAILURE SCENARIO]
+
+COMMON ERRORS
+  FIREBASE_PROJECT_UNMAPPED            exit 5  The app has no Firebase project (or GA4 property) mapped, so Firebase reads cannot be aimed at it.
+      fix: map the app with appctl project set <app> --firebase-project <id> --ga4-property <id> --yes
+  FIREBASE_AUTH_ERROR                  exit 4  The Firebase client could not be created or authorised.
+      fix: Set FIREBASE_PROJECT_ID, grant the service account Firebase Viewer (and Analytics/Crashlytics read), enable the APIs.
+  USAGE_ERROR                          exit 2  Bad flags, arguments or command.
+      fix: Correct the command line using `appctl capabilities --command "<command>"`.
+  (every code: appctl errors; guide: appctl help troubleshooting-index)
+
+SIDE EFFECTS
+  - None: read-only.
+
+UNDO
+  Nothing to undo.
+
+SEE ALSO
+  firebase metrics
+  project set
+  apps
+  appctl capabilities --command "firebase map"
   appctl help troubleshooting-index
 ```
 
@@ -1590,7 +1665,7 @@ SEE ALSO
 ```text
 appctl firebase metrics - App health metrics: DAU, MAU, crash-free rate, ARPU
 
-App health metrics: DAU, MAU, crash-free rate, ARPU. Data comes from Firebase/GA4 for the app's linked project (registry FirebaseProjectID, GA4PropertyID). Read-only.
+App health metrics: DAU, MAU, crash-free rate, ARPU. Data comes from Firebase/GA4 for the app's own project and property (appctl firebase map shows what resolves: env, profile, registry). Read-only.
 
 WHEN TO USE
   Checking app health after a release.
@@ -1627,16 +1702,18 @@ JSON OUTPUT (-o json: one envelope on stdout; command data is `result`)
 EXAMPLES
   appctl firebase metrics --app iss-spotter
   appctl firebase metrics --app iss-spotter --days 14 --output json
-  appctl firebase metrics cabinet-doors
-  appctl firebase metrics cabinet-doors -o json
-  appctl firebase metrics nosuchapp
-      # fails UNKNOWN_APP or NO_FIREBASE_PROJECT  [FAILURE SCENARIO]
+  appctl firebase metrics --app cabinet-doors
+  appctl firebase metrics --app cabinet-doors -o json
+  appctl firebase metrics --app snake
+      # fails FIREBASE_PROJECT_UNMAPPED: no Firebase project is mapped for the app (appctl firebase map)  [FAILURE SCENARIO]
 
 COMMON ERRORS
   FIREBASE_AUTH_ERROR                  exit 4  The Firebase client could not be created or authorised.
       fix: Set FIREBASE_PROJECT_ID, grant the service account Firebase Viewer (and Analytics/Crashlytics read), enable the APIs.
   FIREBASE_API_ERROR                   exit 1  A Firebase Analytics API call failed.
       fix: Fix the permission or linkage named in the message, then retry.
+  FIREBASE_PROJECT_UNMAPPED            exit 5  The app has no Firebase project (or GA4 property) mapped, so Firebase reads cannot be aimed at it.
+      fix: appctl project set <app> --firebase-project <project-id> --ga4-property <numeric-id> --yes   (ids only, never API keys).
   USAGE_ERROR                          exit 2  Bad flags, arguments or command.
       fix: Correct the command line using `appctl capabilities --command "<command>"`.
   (every code: appctl errors; guide: appctl help troubleshooting-index)
@@ -1648,6 +1725,7 @@ UNDO
   Nothing to undo.
 
 SEE ALSO
+  firebase map
   diagnose
   release verify
   appctl capabilities --command "firebase metrics"
@@ -1659,7 +1737,7 @@ SEE ALSO
 ```text
 appctl firebase revenue - Revenue breakdown: IAP, ads, subscriptions
 
-Revenue breakdown: in-app purchases, ads and subscriptions. Data comes from Firebase/GA4 for the app's linked project (registry FirebaseProjectID, GA4PropertyID). Read-only.
+Revenue breakdown: in-app purchases, ads and subscriptions. Data comes from Firebase/GA4 for the app's own project and property (appctl firebase map shows what resolves: env, profile, registry). Read-only.
 
 WHEN TO USE
   Checking app health after a release.
@@ -1694,14 +1772,18 @@ JSON OUTPUT (-o json: one envelope on stdout; command data is `result`)
 EXAMPLES
   appctl firebase revenue --app iss-spotter
   appctl firebase revenue --app iss-spotter --period 30d --output json
-  appctl firebase revenue cabinet-doors
-  appctl firebase revenue cabinet-doors -o json
-  appctl firebase revenue nosuchapp
-      # fails UNKNOWN_APP or NO_FIREBASE_PROJECT  [FAILURE SCENARIO]
+  appctl firebase revenue --app cabinet-doors
+  appctl firebase revenue --app cabinet-doors -o json
+  appctl firebase revenue --app snake
+      # fails FIREBASE_PROJECT_UNMAPPED: no Firebase project is mapped for the app (appctl firebase map)  [FAILURE SCENARIO]
 
 COMMON ERRORS
   UNKNOWN_APP                          exit 3  The app alias, Play package or App Store Connect id is not configured.
       fix: Use an alias from `appctl apps` (or a Play package / ASC id of a configured app).
+  FIREBASE_PROJECT_UNMAPPED            exit 5  The app has no Firebase project (or GA4 property) mapped, so Firebase reads cannot be aimed at it.
+      fix: appctl project set <app> --firebase-project <project-id> --ga4-property <numeric-id> --yes   (ids only, never API keys).
+  FIREBASE_API_ERROR                   exit 1  A Firebase Analytics API call failed.
+      fix: Fix the permission or linkage named in the message, then retry.
   USAGE_ERROR                          exit 2  Bad flags, arguments or command.
       fix: Correct the command line using `appctl capabilities --command "<command>"`.
   (every code: appctl errors; guide: appctl help troubleshooting-index)
@@ -1713,6 +1795,7 @@ UNDO
   Nothing to undo.
 
 SEE ALSO
+  firebase map
   diagnose
   release verify
   appctl capabilities --command "firebase revenue"
@@ -2963,6 +3046,8 @@ FLAGS
   --configuration                string    Xcode configuration
   --dry-run                      bool      Print only
   --expected-sha1                string    Upload key SHA1 Play expects
+  --firebase-project             string    Firebase/GCP project id for appctl firebase ... (id only, never a key)
+  --ga4-property                 string    Numeric GA4 property id for appctl firebase metrics|revenue
   --gradle-file                  string    Gradle file with versionCode/versionName (repo relative)
   --keystore                     string    Upload keystore path
   --module                       string    Android gradle module
@@ -6938,6 +7023,28 @@ Exit codes: 0 ok, 1 failure, 2 usage, 3 not found, 4 auth, 5 precondition/human 
   - Reply to recent reviews with `appctl reviews reply <app> --store google --review <id> --text ... --yes`.
   - Run `appctl reviews list` regularly (at least weekly) if you need a local record of Play reviews: the journal keeps no review text.
 
+### FIREBASE_PROJECT_UNMAPPED
+
+- Exit code: 5 (precondition)
+- Meaning: The app has no Firebase project (or GA4 property) mapped, so Firebase reads cannot be aimed at it.
+- Cause: Neither the registry, the saved project profile, APPCTL_FIREBASE_PROJECT_<ALIAS>/APPCTL_GA4_PROPERTY_<ALIAS> nor the process-wide FIREBASE_PROJECT_ID names the project (or, for metrics and revenue, the numeric GA4 property).
+- How to confirm:
+  - appctl firebase map --app <app> shows what resolves and from where.
+- Fix:
+  - appctl project set <app> --firebase-project <project-id> --ga4-property <numeric-id> --yes   (ids only, never API keys).
+  - Find the project id in the app's google-services.json / GoogleService-Info.plist (project_id) and the GA4 property with appctl firebase map --discover.
+
+### VITALS_UNAVAILABLE
+
+- Exit code: 5 (precondition)
+- Meaning: Store vitals are not available for this app.
+- Cause: Google: the Play Developer Reporting API has no data for the package (too few users, app not yet reporting, or the service account lacks the Play Console 'View app quality information' permission). Apple: App Store Connect returns no perfPowerMetrics or diagnostic signatures for the build (too few users, or the app has no released build with metrics).
+- How to confirm:
+  - appctl vitals <app> --store ios|android -o json shows error.upstream.detail with the store's own message.
+- Fix:
+  - Wait until the app has enough users in the window, or pick another --days/--metric.
+  - Play: grant the service account 'View app quality information (read-only)' in Play Console > Users and permissions.
+
 ### CREDS_PUSH_FAILED
 
 - Exit code: 5 (environment)
@@ -7796,7 +7903,7 @@ Exit codes: 0 ok, 1 failure, 2 usage, 3 not found, 4 auth, 5 precondition/human 
 
 Generated by `appctl docs --coverage` (also `appctl help coverage`). Every manual step of the Weekend Playbook 1.1.0 and Cabinet Doors 5.0.1 releases maps to an appctl command and a test; `TestCoverageAndFrictions` fails if a row points to a command, flag or test that does not exist.
 
-Rows: 75
+Rows: 77
 
 | Platform | Manual step | appctl | Test | Status |
 |---|---|---|---|---|
@@ -7866,6 +7973,8 @@ Rows: 75
 | BOTH | Take the credentials off a host again | `appctl self creds remove` | `TestSelfCredsPushRemove` | codified |
 | BOTH | Same store spellings everywhere (apple=ios, google=android=play, all=both) | `appctl reviews --store` | `TestStoreFlagsAcceptBothSpellings` | codified |
 | ANDROID | Play reviews only cover ~7 days; warn and point to the Play Console web UI | `appctl reviews list --store android` | `TestReviewsPlayWindowWarning` | codified |
+| ANDROID | Per-app Firebase project and GA4 property (registry, profile or env), used by firebase metrics|crashes|revenue | `appctl firebase map` | `TestFirebasePerAppResolution` | codified |
+| ANDROID | Revenue and engagement from GA4 for one app | `appctl firebase revenue` | `TestFirebasePerAppResolution` | codified |
 | BOTH | Which hosts run which build, and which are behind main | `appctl self status --hosts` | `TestSelfStatus` | codified |
 | BOTH | Long builds exceed tool timeouts: tracked background jobs, never pkill | `appctl jobs cancel` | `TestJobs` | codified |
 | BOTH | Run a build/sign/release detached and collect it later | `appctl release run --detach` | `TestJobs` | codified |

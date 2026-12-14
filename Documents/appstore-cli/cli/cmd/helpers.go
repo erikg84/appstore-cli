@@ -68,12 +68,15 @@ func appSummaries() []store.AppSummary {
 	apps := make([]store.AppSummary, 0, len(aliases))
 	for _, alias := range aliases {
 		app := config.Apps[alias]
-		apps = append(apps, store.AppSummary{
+		sum := store.AppSummary{
 			Alias:       alias,
 			Name:        app.Name,
 			ASCID:       app.ASCAppID,
 			PlayPackage: app.PlayPackage,
-		})
+		}
+		t := resolveFirebaseFor(alias, app)
+		sum.FirebaseProject, sum.GA4Property = t.Project, t.Property
+		apps = append(apps, sum)
 	}
 	return apps
 }

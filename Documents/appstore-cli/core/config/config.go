@@ -20,17 +20,17 @@ type App struct {
 }
 
 var Apps = map[string]App{
-	"venus":            {Name: "Venus Companion", ASCAppID: "6754580293", PlayPackage: "com.dallaslabs.venus"},
-	"polity-now":       {Name: "Polity Now", ASCAppID: "6758637143", PlayPackage: "org.dallaslabs.estado"},
-	"iss-spotter":      {Name: "ISSSpotterApp", ASCAppID: "6757094244", PlayPackage: "org.dallaslabs.issspotter"},
-	"quake":            {Name: "Quake Companion", ASCAppID: "6758176095", PlayPackage: "org.dallaslabs.quakealert"},
-	"cabinet-doors":    {Name: "Cabinet Doors Calculator", ASCAppID: "6755406345", PlayPackage: "org.dallaslabs.cabinetdoors"},
+	"venus":            {Name: "Venus Companion", ASCAppID: "6754580293", PlayPackage: "com.dallaslabs.venus", FirebaseProjectID: "venuscare-49a7b"},
+	"polity-now":       {Name: "Polity Now", ASCAppID: "6758637143", PlayPackage: "org.dallaslabs.estado", FirebaseProjectID: "estado-400f2"},
+	"iss-spotter":      {Name: "ISSSpotterApp", ASCAppID: "6757094244", PlayPackage: "org.dallaslabs.issspotter", FirebaseProjectID: "iss-spotter-f1cb2"},
+	"quake":            {Name: "Quake Companion", ASCAppID: "6758176095", PlayPackage: "org.dallaslabs.quakealert", FirebaseProjectID: "quake-companion"},
+	"cabinet-doors":    {Name: "Cabinet Doors Calculator", ASCAppID: "6755406345", PlayPackage: "org.dallaslabs.cabinetdoors", FirebaseProjectID: "cabinet-doors-calculator"},
 	"snake":            {Name: "SnakeInTheGrass", ASCAppID: "6472907910", PlayPackage: "com.bluecodingriver.snake-game-ios"},
 	"kmp-demo":         {Name: "KmpPushNotificationDemo", ASCAppID: "6759348156", PlayPackage: ""},
-	"overheadview":     {Name: "OverheadView", ASCAppID: "6780033985", PlayPackage: "org.dallaslabs.overhead"},
-	"weekend-playbook": {Name: "Weekend Playbook", ASCAppID: "6782692329", PlayPackage: "org.dallaslabs.weekendplaybook"},
-	"rendergenie":      {Name: "RenderGenie", ASCAppID: "6782605777", PlayPackage: "org.dallaslabs.rendergenie"},
-	"task-helper":      {Name: "Task Helper", ASCAppID: "", PlayPackage: "org.dallaslabs.autoandroid"},
+	"overheadview":     {Name: "OverheadView", ASCAppID: "6780033985", PlayPackage: "org.dallaslabs.overhead", FirebaseProjectID: "overhead-499219"},
+	"weekend-playbook": {Name: "Weekend Playbook", ASCAppID: "6782692329", PlayPackage: "org.dallaslabs.weekendplaybook", FirebaseProjectID: "weekend-playbook-500112"},
+	"rendergenie":      {Name: "RenderGenie", ASCAppID: "6782605777", PlayPackage: "org.dallaslabs.rendergenie", FirebaseProjectID: "render-genie"},
+	"task-helper":      {Name: "Task Helper", ASCAppID: "", PlayPackage: "org.dallaslabs.autoandroid", FirebaseProjectID: "dallaslabs-autoandroid"},
 }
 
 type Credentials struct {

@@ -193,7 +193,7 @@ func diffProfiles(a, b config.Profile) []string {
 }
 
 func flattenProfile(p config.Profile) map[string]string {
-	m := map[string]string{"owner_repo": fmt.Sprint(p.OwnerRepo), "changelog": p.Changelog}
+	m := map[string]string{"owner_repo": fmt.Sprint(p.OwnerRepo), "changelog": p.Changelog, "firebase_project": p.FirebaseProject, "ga4_property": p.GA4Property}
 	for h, r := range p.Repos {
 		m["repos."+h] = r
 	}
@@ -280,6 +280,7 @@ func newProjectSet() *cobra.Command {
 		repo, module, gradleFile, keystore, alias, sha1, bundleID, teamID, signingHost, scheme, xcconfig, pbxproj, notesFile, changelog, prefix, project, configuration, aab, buildTask, changelogDir string
 		testTasks, passwordEnv                                                                                                                                                                        []string
 		ownerRepo                                                                                                                                                                                     string
+		firebaseProject, ga4Property                                                                                                                                                                  string
 	}
 	cmd := &cobra.Command{
 		Use: "set <app>", Short: "Change single fields of the project profile", Args: cobra.ExactArgs(1),
@@ -330,6 +331,18 @@ Passwords are never accepted here: --password-env takes the NAME of an environme
 				p.OwnerRepo = s.ownerRepo == "true"
 			}
 			set("changelog", &p.Changelog, s.changelog)
+			if f.Changed("firebase-project") {
+				if s.firebaseProject != "" && !config.ValidFirebaseProject(s.firebaseProject) {
+					return die(apperr.Usage("--firebase-project %q is not a Firebase project id (lowercase letters, digits and dashes, 6-30 characters); pass the project_id of google-services.json, never an API key", s.firebaseProject))
+				}
+				p.FirebaseProject = s.firebaseProject
+			}
+			if f.Changed("ga4-property") {
+				if s.ga4Property != "" && !config.ValidGA4Property(s.ga4Property) {
+					return die(apperr.Usage("--ga4-property %q is not a numeric GA4 property id (appctl firebase map --discover lists them)", s.ga4Property))
+				}
+				p.GA4Property = s.ga4Property
+			}
 			if f.Changed("module") || f.Changed("gradle-file") || f.Changed("keystore") || f.Changed("alias") || f.Changed("prop-prefix") || f.Changed("aab") || f.Changed("build-task") || f.Changed("changelog-dir") || f.Changed("test-task") || f.Changed("password-env") {
 				a := android()
 				set("module", &a.Module, s.module)
@@ -400,6 +413,8 @@ Passwords are never accepted here: --password-env takes the NAME of an environme
 	fl.StringVar(&s.notesFile, "release-notes-file", "", "iOS release_notes.txt path (repo relative)")
 	fl.StringVar(&s.changelog, "changelog", "", "CHANGELOG path (repo relative)")
 	fl.StringVar(&s.ownerRepo, "owner-repo", "", "true|false: pushing to origin main is allowed")
+	fl.StringVar(&s.firebaseProject, "firebase-project", "", "Firebase/GCP project id for appctl firebase ... (id only, never a key)")
+	fl.StringVar(&s.ga4Property, "ga4-property", "", "Numeric GA4 property id for appctl firebase metrics|revenue")
 	fl.BoolVar(&yes, "yes", false, "Save the change (default: dry run)")
 	fl.BoolVar(&dryRun, "dry-run", false, "Print only")
 	return cmd

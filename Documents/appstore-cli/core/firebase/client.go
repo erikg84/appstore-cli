@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -27,6 +28,20 @@ const (
 type Client struct {
 	projectID string
 	http      *http.Client
+	baseURL   string // test seam: replaces every Google API host
+}
+
+// NewClientWithHTTP builds a client over an existing HTTP client; base (optional) replaces the API hosts.
+func NewClientWithHTTP(projectID string, hc *http.Client, base string) *Client {
+	return &Client{projectID: projectID, http: hc, baseURL: base}
+}
+
+// api joins a Google API host and a path, honoring the test base URL.
+func (c *Client) api(host, path string) string {
+	if c.baseURL != "" {
+		return c.baseURL + path
+	}
+	return "https://" + host + path
 }
 
 // NewClient creates a Firebase client for the given project.
@@ -55,7 +70,7 @@ func (c *Client) GetMetrics(ga4PropertyID string, days int) (store.AppMetrics, e
 	end := time.Now().UTC().Format("2006-01-02")
 	start := time.Now().UTC().AddDate(0, 0, -days).Format("2006-01-02")
 
-	url := fmt.Sprintf("https://analyticsdata.googleapis.com/v1beta/properties/%s:runReport", ga4PropertyID)
+	url := c.api("analyticsdata.googleapis.com", fmt.Sprintf("/v1beta/properties/%s:runReport", ga4PropertyID))
 	body := map[string]any{
 		"dateRanges": []map[string]string{{"startDate": start, "endDate": end}},
 		"metrics": []map[string]string{
@@ -113,7 +128,7 @@ func parseMetrics(data map[string]any, days int) store.AppMetrics {
 
 // GetCrashReport fetches crash issues from Firebase Crashlytics.
 func (c *Client) GetCrashReport(androidPackage string, days int) (store.CrashReport, error) {
-	url := fmt.Sprintf("https://firebasecrashlytics.googleapis.com/v1beta/projects/%s:queryCrashlytics", c.projectID)
+	url := c.api("firebasecrashlytics.googleapis.com", fmt.Sprintf("/v1beta/projects/%s:queryCrashlytics", c.projectID))
 	end := time.Now().UTC()
 	start := end.AddDate(0, 0, -days)
 	body := map[string]any{
@@ -166,4 +181,80 @@ func (c *Client) postJSON(url string, body map[string]any) (map[string]any, erro
 	}
 	var result map[string]any
 	return result, json.Unmarshal(raw, &result)
+}
+
+// GetRevenue reads revenue from the GA4 Data API: total, in-app purchase and ad revenue. GA4 books
+// subscription revenue inside purchase revenue, so SubscriptionsUSD stays 0 (it is not a separate GA4 metric).
+func (c *Client) GetRevenue(ga4PropertyID string, days int) (store.RevenueData, error) {
+	if ga4PropertyID == "" {
+		return store.RevenueData{}, fmt.Errorf("GA4 property not set for this app")
+	}
+	end := time.Now().UTC().Format("2006-01-02")
+	start := time.Now().UTC().AddDate(0, 0, -days).Format("2006-01-02")
+	body := map[string]any{
+		"dateRanges": []map[string]string{{"startDate": start, "endDate": end}},
+		"metrics":    []map[string]string{{"name": "totalRevenue"}, {"name": "purchaseRevenue"}, {"name": "totalAdRevenue"}},
+	}
+	data, err := c.postJSON(c.api("analyticsdata.googleapis.com", fmt.Sprintf("/v1beta/properties/%s:runReport", ga4PropertyID)), body)
+	if err != nil {
+		return store.RevenueData{}, fmt.Errorf("GA4 revenue: %w", err)
+	}
+	r := store.RevenueData{Period: fmt.Sprintf("%dd", days)}
+	rows, _ := data["rows"].([]any)
+	if len(rows) == 0 {
+		return r, nil
+	}
+	rm, _ := rows[0].(map[string]any)
+	vals, _ := rm["metricValues"].([]any)
+	get := func(i int) float64 {
+		if i >= len(vals) {
+			return 0
+		}
+		vm, _ := vals[i].(map[string]any)
+		var f float64
+		fmt.Sscanf(fmt.Sprint(vm["value"]), "%f", &f)
+		return f
+	}
+	r.TotalUSD, r.IAPUSD, r.AdsUSD = get(0), get(1), get(2)
+	return r, nil
+}
+
+// GA4Property is one property the service account can see (Analytics Admin API account summaries).
+type GA4Property struct {
+	Property    string `json:"property"` // numeric id
+	DisplayName string `json:"display_name"`
+	Account     string `json:"account"`
+}
+
+// ListGA4Properties lists the GA4 properties visible to the service account (read-only).
+func (c *Client) ListGA4Properties() ([]GA4Property, error) {
+	resp, err := c.http.Get(c.api("analyticsadmin.googleapis.com", "/v1beta/accountSummaries?pageSize=200"))
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(raw))
+	}
+	var parsed struct {
+		AccountSummaries []struct {
+			Account           string `json:"account"`
+			DisplayName       string `json:"displayName"`
+			PropertySummaries []struct {
+				Property    string `json:"property"`
+				DisplayName string `json:"displayName"`
+			} `json:"propertySummaries"`
+		} `json:"accountSummaries"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return nil, err
+	}
+	var out []GA4Property
+	for _, a := range parsed.AccountSummaries {
+		for _, p := range a.PropertySummaries {
+			out = append(out, GA4Property{Property: strings.TrimPrefix(p.Property, "properties/"), DisplayName: p.DisplayName, Account: a.DisplayName})
+		}
+	}
+	return out, nil
 }

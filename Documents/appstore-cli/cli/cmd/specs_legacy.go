@@ -18,9 +18,9 @@ func init() {
 		When:     "You need a reminder of the command names.",
 		Examples: []helpEx{{Cmd: "appctl cheatsheet"}, {Cmd: "appctl cheatsheet -o json"}, {Cmd: "appctl help cheatsheet"}}, See: []string{"help", "docs"}})
 	fb := func(path, what string) {
-		regHelp(path, helpSpec{Long: what + " Data comes from Firebase/GA4 for the app's linked project (registry FirebaseProjectID, GA4PropertyID). Read-only.",
+		regHelp(path, helpSpec{Long: what + " Data comes from Firebase/GA4 for the app's own project and property (appctl firebase map shows what resolves: env, profile, registry). Read-only.",
 			When:     "Checking app health after a release.",
-			Examples: []helpEx{{Cmd: "appctl " + path + " cabinet-doors"}, {Cmd: "appctl " + path + " cabinet-doors -o json"}, {Cmd: "appctl " + path + " nosuchapp", Note: "fails UNKNOWN_APP or NO_FIREBASE_PROJECT", Fail: true}}, See: []string{"diagnose", "release verify"}})
+			Examples: []helpEx{{Cmd: "appctl " + path + " --app cabinet-doors"}, {Cmd: "appctl " + path + " --app cabinet-doors -o json"}, {Cmd: "appctl " + path + " --app snake", Note: "fails FIREBASE_PROJECT_UNMAPPED: no Firebase project is mapped for the app (appctl firebase map)", Fail: true}}, See: []string{"firebase map", "diagnose", "release verify"}})
 	}
 	fb("firebase crashes", "Crash report: top issues, affected users and the crash-free rate.")
 	fb("firebase metrics", "App health metrics: DAU, MAU, crash-free rate, ARPU.")

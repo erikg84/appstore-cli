@@ -90,6 +90,8 @@ var coverageMatrix = []covRow{
 	c("BOTH", "Take the credentials off a host again", "appctl self creds remove", "TestSelfCredsPushRemove"),
 	c("BOTH", "Same store spellings everywhere (apple=ios, google=android=play, all=both)", "appctl reviews --store", "TestStoreFlagsAcceptBothSpellings"),
 	c("ANDROID", "Play reviews only cover ~7 days; warn and point to the Play Console web UI", "appctl reviews list --store android", "TestReviewsPlayWindowWarning"),
+	c("ANDROID", "Per-app Firebase project and GA4 property (registry, profile or env), used by firebase metrics|crashes|revenue", "appctl firebase map", "TestFirebasePerAppResolution"),
+	c("ANDROID", "Revenue and engagement from GA4 for one app", "appctl firebase revenue", "TestFirebasePerAppResolution"),
 	c("BOTH", "Which hosts run which build, and which are behind main", "appctl self status --hosts", "TestSelfStatus"),
 	c("BOTH", "Long builds exceed tool timeouts: tracked background jobs, never pkill", "appctl jobs cancel", "TestJobs"),
 	c("BOTH", "Run a build/sign/release detached and collect it later", "appctl release run --detach", "TestJobs"),

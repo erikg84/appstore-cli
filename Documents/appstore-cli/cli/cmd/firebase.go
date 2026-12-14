@@ -3,12 +3,15 @@ package cmd
 import (
 	"fmt"
 	"net/url"
+	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/dallaslabs/appctl/core/apperr"
 	"github.com/dallaslabs/appctl/core/config"
 	"github.com/dallaslabs/appctl/core/firebase"
+	"github.com/dallaslabs/appctl/core/journal"
 	"github.com/dallaslabs/appctl/core/store"
 )
 
@@ -18,7 +21,9 @@ func newFirebaseCmd() *cobra.Command {
 		Short: "Firebase Analytics, Crashlytics, and revenue data",
 		Long: `Access Firebase app health data.
 
-Requires FIREBASE_PROJECT_ID env var and a service account (PLAY_KEY_FILE)
+Each app resolves its own Firebase project and GA4 property (appctl firebase map): APPCTL_FIREBASE_PROJECT_<ALIAS> /
+APPCTL_GA4_PROPERTY_<ALIAS>, then the project profile (appctl project set <app> --firebase-project --ga4-property), then the
+registry, then FIREBASE_PROJECT_ID. Needs a service account (PLAY_KEY_FILE)
 with the following roles:
   - Firebase Analytics Viewer
   - Firebase Crashlytics Viewer
@@ -28,6 +33,7 @@ with the following roles:
 		newFirebaseMetricsCmd(),
 		newFirebaseCrashesCmd(),
 		newFirebaseRevenueCmd(),
+		newFirebaseMapCmd(),
 	)
 	return cmd
 }
@@ -53,23 +59,16 @@ func newFirebaseMetricsCmd() *cobra.Command {
 				return render(result, func() { printMetricsTable(result) })
 			}
 
-			appCfg, err := appByAlias(app)
+			appCfg, tgt, err := firebaseTarget(app, true)
 			if err != nil {
-				return err
+				return die(err)
 			}
-
-			creds := config.Load()
-			projectID := appCfg.FirebaseProjectID
-			if projectID == "" {
-				projectID = creds.FirebaseProjectID
-			}
-
-			client, err := firebase.NewClient(creds.PlayKeyFile, projectID)
+			client, err := newFirebaseClient(config.Load().PlayKeyFile, tgt.Project)
 			if err != nil {
-				return apperr.Wrap(apperr.CodeFirebaseAuth, err)
+				return die(apperr.Wrap(apperr.CodeFirebaseAuth, err))
 			}
 
-			metrics, err := client.GetMetrics(appCfg.GA4PropertyID, days)
+			metrics, err := client.GetMetrics(tgt.Property, days)
 			if err != nil {
 				return apperr.Wrap(apperr.CodeFirebaseAPI, err)
 			}
@@ -116,20 +115,13 @@ func newFirebaseCrashesCmd() *cobra.Command {
 				return render(result, func() { printCrashTable(result) })
 			}
 
-			appCfg, err := appByAlias(app)
+			appCfg, tgt, err := firebaseTarget(app, false)
 			if err != nil {
-				return err
+				return die(err)
 			}
-
-			creds := config.Load()
-			projectID := appCfg.FirebaseProjectID
-			if projectID == "" {
-				projectID = creds.FirebaseProjectID
-			}
-
-			client, err := firebase.NewClient(creds.PlayKeyFile, projectID)
+			client, err := newFirebaseClient(config.Load().PlayKeyFile, tgt.Project)
 			if err != nil {
-				return apperr.Wrap(apperr.CodeFirebaseAuth, err)
+				return die(apperr.Wrap(apperr.CodeFirebaseAuth, err))
 			}
 
 			report, err := client.GetCrashReport(appCfg.PlayPackage, days)
@@ -187,17 +179,24 @@ func newFirebaseRevenueCmd() *cobra.Command {
 				return render(result, func() { printRevenueTable(result) })
 			}
 
-			appCfg, err := appByAlias(app)
+			appCfg, tgt, err := firebaseTarget(app, true)
 			if err != nil {
-				return err
+				return die(err)
 			}
-
-			// Revenue comes from Play reports (already implemented via existing play client)
-			// For now: return a summary using the play reports data we already have
-			result := store.RevenueData{
-				AppID:  appCfg.PlayPackage,
-				Period: period,
+			client, err := newFirebaseClient(config.Load().PlayKeyFile, tgt.Project)
+			if err != nil {
+				return die(apperr.Wrap(apperr.CodeFirebaseAuth, err))
 			}
+			days, err := periodDays(period)
+			if err != nil {
+				return die(err)
+			}
+			result, err := client.GetRevenue(tgt.Property, days)
+			if err != nil {
+				return die(apperr.Wrap(apperr.CodeFirebaseAPI, err))
+			}
+			result.AppID = appCfg.PlayPackage
+			result.Period = period
 			return render(result, func() { printRevenueTable(result) })
 		},
 	}
@@ -226,4 +225,140 @@ func urlQuery(pairs ...string) url.Values {
 		q.Set(pairs[i], pairs[i+1])
 	}
 	return q
+}
+
+// newFirebaseClient is the seam tests replace.
+var newFirebaseClient = func(keyFile, project string) (*firebase.Client, error) {
+	return firebase.NewClient(keyFile, project)
+}
+
+// firebaseTarget resolves the app and its Firebase project / GA4 property (G2). needProperty makes a missing
+// numeric GA4 property an error too (metrics, revenue); crashes only need the project.
+func firebaseTarget(alias string, needProperty bool) (config.App, config.FirebaseTarget, error) {
+	app, err := appByAlias(alias)
+	if err != nil {
+		return app, config.FirebaseTarget{}, err
+	}
+	tgt := resolveFirebaseFor(alias, app)
+	if tgt.Project == "" {
+		return app, tgt, apperr.Newf(apperr.CodeFirebaseProjectUnmapped, "firebase project is not mapped for app %q (set it with: appctl project set %s --firebase-project <id> --yes)", alias, alias)
+	}
+	if needProperty && tgt.Property == "" {
+		return app, tgt, apperr.Newf(apperr.CodeFirebaseProjectUnmapped, "ga4 property is not mapped for app %q (project %s; set it with: appctl project set %s --ga4-property <numeric id> --yes; list candidates with appctl firebase map --discover)", alias, tgt.Project, alias)
+	}
+	return app, tgt, nil
+}
+
+func resolveFirebaseFor(alias string, app config.App) config.FirebaseTarget {
+	var prof *config.Profile
+	if p, ok := config.LoadProfile(journal.Dir(), alias); ok {
+		prof = &p
+	}
+	return config.ResolveFirebase(alias, app, prof)
+}
+
+// periodDays parses 7d / 30d / 90 into days.
+func periodDays(p string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimSuffix(strings.TrimSpace(p), "d"))
+	if err != nil || n < 1 || n > 365 {
+		return 0, apperr.Usage("invalid period %q: use a number of days such as 7d, 30d or 90d", p)
+	}
+	return n, nil
+}
+
+type firebaseMapRow struct {
+	Alias       string `json:"alias"`
+	PlayPackage string `json:"play_package,omitempty"`
+	config.FirebaseTarget
+	Status  string   `json:"status"` // mapped | project-only | unmapped
+	Missing []string `json:"missing,omitempty"`
+}
+
+type firebaseMapResult struct {
+	Apps          []firebaseMapRow       `json:"apps"`
+	GA4Properties []firebase.GA4Property `json:"ga4_properties,omitempty"`
+	Discovered    bool                   `json:"discovered"`
+}
+
+func newFirebaseMapCmd() *cobra.Command {
+	var app string
+	var discover bool
+	cmd := &cobra.Command{
+		Use:   "map",
+		Short: "Which Firebase project and GA4 property each app resolves to (--discover lists visible GA4 properties)",
+		Long: `Shows, for every app (or --app), the Firebase project id and the GA4 property that firebase metrics|crashes|revenue will use, and
+where each came from (env, profile, registry). Ids only, never keys. --discover additionally asks the Analytics Admin API which GA4
+properties the service account (PLAY_KEY_FILE) can see, read-only, so the numeric id can be copied into
+appctl project set <app> --ga4-property <id> --yes.`,
+		Example: `  appctl firebase map
+  appctl firebase map --app venus -o json
+  appctl firebase map --discover`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := noServer("firebase map"); err != nil {
+				return die(err)
+			}
+			aliases := []string{}
+			if app != "" {
+				if _, err := appByAlias(app); err != nil {
+					return die(err)
+				}
+				aliases = append(aliases, app)
+			} else {
+				for _, s := range appSummaries() {
+					aliases = append(aliases, s.Alias)
+				}
+			}
+			res := firebaseMapResult{Apps: []firebaseMapRow{}}
+			var anyProject string
+			for _, a := range aliases {
+				cfg := config.Apps[a]
+				t := resolveFirebaseFor(a, cfg)
+				row := firebaseMapRow{Alias: a, PlayPackage: cfg.PlayPackage, FirebaseTarget: t}
+				if t.Project == "" {
+					row.Missing = append(row.Missing, "firebase_project")
+				} else if anyProject == "" {
+					anyProject = t.Project
+				}
+				if t.Property == "" {
+					row.Missing = append(row.Missing, "ga4_property")
+				}
+				switch {
+				case len(row.Missing) == 0:
+					row.Status = "mapped"
+				case t.Project != "":
+					row.Status = "project-only"
+				default:
+					row.Status = "unmapped"
+				}
+				res.Apps = append(res.Apps, row)
+			}
+			if discover {
+				if anyProject == "" {
+					return die(apperr.Newf(apperr.CodeFirebaseProjectUnmapped, "firebase project is not mapped for any app: nothing to discover with"))
+				}
+				c, err := newFirebaseClient(config.Load().PlayKeyFile, anyProject)
+				if err != nil {
+					return die(apperr.Wrap(apperr.CodeFirebaseAuth, err))
+				}
+				props, err := c.ListGA4Properties()
+				if err != nil {
+					return die(apperr.Wrap(apperr.CodeFirebaseAPI, err))
+				}
+				res.GA4Properties, res.Discovered = props, true
+			}
+			return render(res, func() {
+				fmt.Printf("%-18s %-30s %-14s %s\n", "ALIAS", "FIREBASE PROJECT", "GA4 PROPERTY", "STATUS")
+				for _, r := range res.Apps {
+					fmt.Printf("%-18s %-30s %-14s %s\n", r.Alias, r.Project, r.Property, r.Status)
+				}
+				for _, p := range res.GA4Properties {
+					fmt.Printf("ga4 property %-14s %s (%s)\n", p.Property, p.DisplayName, p.Account)
+				}
+			})
+		},
+	}
+	cmd.Flags().StringVarP(&app, "app", "a", "", "Only this app alias")
+	cmd.Flags().BoolVar(&discover, "discover", false, "Also list the GA4 properties the service account can see (read-only network call)")
+	return cmd
 }
