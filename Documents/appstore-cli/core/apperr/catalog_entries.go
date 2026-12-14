@@ -808,12 +808,12 @@ func buildCatalog() []*Entry {
 		{
 			Code: CodeCrashlytics, Category: CatInternal, Store: "local",
 			Summary:     "A Crashlytics query failed.",
-			Cause:       "The Crashlytics/BigQuery export is not enabled or the account lacks access.",
-			Confirm:     []string{"Read error.message; check Crashlytics BigQuery export is enabled for the project."},
-			Fix:         []string{"Enable the Crashlytics export / grant access, then retry."},
-			Hint:        "Enable the Crashlytics BigQuery export and grant the service account access.",
+			Cause:       "The Crashlytics REST API (v1alpha reports) answered with an error: the app has no Crashlytics data, the Firebase app id could not be resolved, or the account lacks access.",
+			Confirm:     []string{"Read error.message; a 403 or a disabled API ends HUMAN_ACTION_REQUIRED instead with the exact role or gcloud command."},
+			Fix:         []string{"Check that the app sent a Crashlytics report, set the Firebase app id in ~/.config/dallaslabs/firebase-apps.json (firebase_app_id_android), then retry."},
+			Hint:        "Check the Firebase app id (firebase-apps.json) and that the app has Crashlytics data.",
 			NextActions: []NextAction{na("appctl diag", "check credentials")},
-			Example:     `crashlytics error: BigQuery export not found`,
+			Example:     `crashlytics error: the Firebase project has no Android app for the package`,
 			Match:       []string{`crashlytics error`},
 		},
 

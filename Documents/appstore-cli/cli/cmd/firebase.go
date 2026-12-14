@@ -1,8 +1,10 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 
@@ -70,7 +72,7 @@ func newFirebaseMetricsCmd() *cobra.Command {
 
 			metrics, err := client.GetMetrics(tgt.Property, days)
 			if err != nil {
-				return apperr.Wrap(apperr.CodeFirebaseAPI, err)
+				return die(firebaseErr(apperr.CodeFirebaseAPI, tgt.Project, err))
 			}
 			metrics.AppID = appCfg.PlayPackage
 
@@ -124,9 +126,23 @@ func newFirebaseCrashesCmd() *cobra.Command {
 				return die(apperr.Wrap(apperr.CodeFirebaseAuth, err))
 			}
 
-			report, err := client.GetCrashReport(appCfg.PlayPackage, days)
+			appID := os.Getenv("APPCTL_FIREBASE_APP_ID_" + strings.ToUpper(strings.NewReplacer("-", "_").Replace(app)))
+			if e, ok := config.FirebaseApp(app); ok && appID == "" {
+				appID = e.FirebaseAppIDAndroid
+			}
+			report, err := client.GetCrashReport(appID, appCfg.PlayPackage, days)
+			var he *firebase.HTTPError
+			if errors.As(err, &he) && he.Status == 403 && !he.ServiceDisabled() {
+				// the service account lacks the Viewer role: fall back to the gcloud application-default credentials, like crashctl
+				if adc, aerr := newFirebaseADCClient(tgt.Project); aerr == nil {
+					if r2, e2 := adc.GetCrashReport(appID, appCfg.PlayPackage, days); e2 == nil {
+						report, err = r2, nil
+						warn("FIREBASE_CREDENTIAL_FALLBACK", "the PLAY_KEY_FILE service account lacks roles/firebasecrashlytics.viewer; used the gcloud application-default credentials instead")
+					}
+				}
+			}
 			if err != nil {
-				return apperr.Wrap(apperr.CodeCrashlytics, err)
+				return die(firebaseErr(apperr.CodeCrashlytics, tgt.Project, err))
 			}
 			report.AppID = appCfg.PlayPackage
 
@@ -193,7 +209,7 @@ func newFirebaseRevenueCmd() *cobra.Command {
 			}
 			result, err := client.GetRevenue(tgt.Property, days)
 			if err != nil {
-				return die(apperr.Wrap(apperr.CodeFirebaseAPI, err))
+				return die(firebaseErr(apperr.CodeFirebaseAPI, tgt.Project, err))
 			}
 			result.AppID = appCfg.PlayPackage
 			result.Period = period
@@ -343,7 +359,7 @@ appctl project set <app> --ga4-property <id> --yes.`,
 				}
 				props, err := c.ListGA4Properties()
 				if err != nil {
-					return die(apperr.Wrap(apperr.CodeFirebaseAPI, err))
+					return die(firebaseErr(apperr.CodeFirebaseAPI, anyProject, err))
 				}
 				res.GA4Properties, res.Discovered = props, true
 			}
@@ -361,4 +377,38 @@ appctl project set <app> --ga4-property <id> --yes.`,
 	cmd.Flags().StringVarP(&app, "app", "a", "", "Only this app alias")
 	cmd.Flags().BoolVar(&discover, "discover", false, "Also list the GA4 properties the service account can see (read-only network call)")
 	return cmd
+}
+
+// firebaseErr maps Google API failures to the exact human step: a disabled API names the gcloud command, a 403 names
+// the role. Anything else keeps its original code.
+var newFirebaseADCClient = firebase.NewClientADC
+
+func firebaseErr(code string, project string, err error) error {
+	var he *firebase.HTTPError
+	if !errors.As(err, &he) {
+		return apperr.Wrap(code, err)
+	}
+	if project == "" {
+		project = "<project>"
+	}
+	switch {
+	case he.ServiceDisabled():
+		svc := orDefault(he.Service, "firebasecrashlytics.googleapis.com")
+		if code != apperr.CodeCrashlytics && he.Service == "" {
+			svc = "analyticsdata.googleapis.com"
+		}
+		proj := strings.TrimPrefix(he.Consumer, "projects/")
+		if proj == "" {
+			proj = project
+		}
+		return humanErr(fmt.Sprintf("the API %s is not enabled in the Google Cloud project that owns the service account credentials: run `gcloud services enable %s --project %s`, wait a few minutes, retry (%s)", svc, svc, proj, oneLine(he.Message, 120)),
+			act("appctl help human-steps", "every console step appctl cannot do"))
+	case he.Status == 403 && code == apperr.CodeCrashlytics:
+		return humanErr(fmt.Sprintf("the service account of PLAY_KEY_FILE needs the Crashlytics Viewer role on Firebase project %s: `gcloud projects add-iam-policy-binding %s --member=serviceAccount:<client_email of PLAY_KEY_FILE> --role=roles/firebasecrashlytics.viewer` (or Firebase console > Project settings > Users and permissions)", project, project),
+			act("appctl help human-steps", "every console step appctl cannot do"))
+	case he.Status == 403:
+		return humanErr(fmt.Sprintf("the service account of PLAY_KEY_FILE has no access to this Google Analytics / Firebase resource (project %s): add it as a Viewer on the GA4 property (Analytics > Admin > Property access management) or grant roles/viewer on the project (%s)", project, oneLine(he.Message, 100)),
+			act("appctl help human-steps", "every console step appctl cannot do"))
+	}
+	return apperr.Wrap(code, err)
 }

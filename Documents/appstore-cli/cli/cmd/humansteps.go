@@ -55,7 +55,7 @@ func playFinancialErr(err error) error {
 	if errors.As(err, &typed) || !isForbidden(err) {
 		return err
 	}
-	return humanErr(playFinancialGrantStep+"; if installs/crash reports also fail, the bulk-reports grant or the bucket id is wrong too: "+playReportsGrantStep(),
+	return humanErr("the financial reports answered 403. If the Console already shows the service account Active with the financial permission, it has not propagated to the reports bucket yet (up to 24 hours): retry later. Otherwise: "+playFinancialGrantStep+"; if installs/crash reports also fail, the bulk-reports grant or the bucket id is wrong too: "+playReportsGrantStep(),
 		act("appctl diagnose --store google", "re-check the bulk-reports bucket"),
 		act(asciiHelpHumanSteps, "every console step appctl cannot do"))
 }

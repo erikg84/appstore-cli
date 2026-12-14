@@ -206,6 +206,9 @@ appctl stops (exit 5, error HUMAN_ACTION_REQUIRED, result.blocked and error.next
   ADMOB LOGIN               AdMob accepts no service account. Once: create a Desktop-app OAuth client (Google Cloud console > enable AdMob API >
                             Credentials), set ADMOB_CLIENT_FILE; then appctl admob login prints a URL the AdMob account owner opens and approves
                             (read-only). appctl never automates the consent. Until then appctl admob * ends HUMAN_ACTION_REQUIRED.
+  FIREBASE CRASHLYTICS      the service account of PLAY_KEY_FILE needs roles/firebasecrashlytics.viewer on the app's Firebase project, and the
+                            Crashlytics API enabled (gcloud services enable firebasecrashlytics.googleapis.com --project <project>). appctl firebase
+                            crashes names the exact command; the app id comes from ~/.config/dallaslabs/firebase-apps.json or the Management API.
   PLAY VITALS (403)         same screen, tick "View app quality information (read-only)"; until then appctl vitals --store android fails
                             with HUMAN_ACTION_REQUIRED.
 Then continue: appctl release resume <run-id> --yes (or the command named in result.blocked.resume_command).

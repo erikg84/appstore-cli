@@ -228,6 +228,9 @@ appctl stops (exit 5, error HUMAN_ACTION_REQUIRED, result.blocked and error.next
   ADMOB LOGIN               AdMob accepts no service account. Once: create a Desktop-app OAuth client (Google Cloud console > enable AdMob API >
                             Credentials), set ADMOB_CLIENT_FILE; then appctl admob login prints a URL the AdMob account owner opens and approves
                             (read-only). appctl never automates the consent. Until then appctl admob * ends HUMAN_ACTION_REQUIRED.
+  FIREBASE CRASHLYTICS      the service account of PLAY_KEY_FILE needs roles/firebasecrashlytics.viewer on the app's Firebase project, and the
+                            Crashlytics API enabled (gcloud services enable firebasecrashlytics.googleapis.com --project <project>). appctl firebase
+                            crashes names the exact command; the app id comes from ~/.config/dallaslabs/firebase-apps.json or the Management API.
   PLAY VITALS (403)         same screen, tick "View app quality information (read-only)"; until then appctl vitals --store android fails
                             with HUMAN_ACTION_REQUIRED.
 Then continue: appctl release resume <run-id> --yes (or the command named in result.blocked.resume_command).
@@ -352,7 +355,7 @@ By error code:
   ASC_TIMEOUT                                Re-run `appctl builds wait` with a longer --timeout (processing can take 30+ minutes).
   BUILD_ARTIFACT_MISMATCH                    Bump the version first (appctl version bump), then rebuild with --clean-clone.
   BUILD_FAILED                               Read the tail of the log (appctl build log <run-id>), fix the cause, and re-run the same build command (it is idempotent).
-  CRASHLYTICS_ERROR                          Enable the Crashlytics export / grant access, then retry.
+  CRASHLYTICS_ERROR                          Check that the app sent a Crashlytics report, set the Firebase app id in ~/.config/dallaslabs/firebase-apps.json (firebase_app_id_android), then retry.
   CREDS_PUSH_FAILED                          Fix the source: ASC_KEY_FILE/ASC_KEY_ID/ASC_ISSUER_ID and PLAY_KEY_FILE must resolve on this host.
   DIAG_CHECKS_FAILED                         Apply the `fix` of each failing check, then re-run `appctl diag`.
   ERROR_CODE_NOT_FOUND                       Use `appctl errors` to list codes, or `appctl errors --match "<text>"` to search by pasted error text.
@@ -1982,7 +1985,7 @@ COMMON ERRORS
   FIREBASE_AUTH_ERROR                  exit 4  The Firebase client could not be created or authorised.
       fix: Set FIREBASE_PROJECT_ID, grant the service account Firebase Viewer (and Analytics/Crashlytics read), enable the APIs.
   CRASHLYTICS_ERROR                    exit 1  A Crashlytics query failed.
-      fix: Enable the Crashlytics export / grant access, then retry.
+      fix: Check that the app sent a Crashlytics report, set the Firebase app id in ~/.config/dallaslabs/firebase-apps.json (firebase_app_id_android), then retry.
   FIREBASE_PROJECT_UNMAPPED            exit 5  The app has no Firebase project (or GA4 property) mapped, so Firebase reads cannot be aimed at it.
       fix: appctl project set <app> --firebase-project <project-id> --ga4-property <numeric-id> --yes   (ids only, never API keys).
   USAGE_ERROR                          exit 2  Bad flags, arguments or command.
@@ -8710,11 +8713,11 @@ Exit codes: 0 ok, 1 failure, 2 usage, 3 not found, 4 auth, 5 precondition/human 
 
 - Exit code: 1 (internal)
 - Meaning: A Crashlytics query failed.
-- Cause: The Crashlytics/BigQuery export is not enabled or the account lacks access.
+- Cause: The Crashlytics REST API (v1alpha reports) answered with an error: the app has no Crashlytics data, the Firebase app id could not be resolved, or the account lacks access.
 - How to confirm:
-  - Read error.message; check Crashlytics BigQuery export is enabled for the project.
+  - Read error.message; a 403 or a disabled API ends HUMAN_ACTION_REQUIRED instead with the exact role or gcloud command.
 - Fix:
-  - Enable the Crashlytics export / grant access, then retry.
+  - Check that the app sent a Crashlytics report, set the Firebase app id in ~/.config/dallaslabs/firebase-apps.json (firebase_app_id_android), then retry.
 
 ### TIMEOUT
 

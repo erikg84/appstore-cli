@@ -1,9 +1,12 @@
 package cmd
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +18,10 @@ type fbFake struct {
 	mu       sync.Mutex
 	paths    []string
 	projects []string
+
+	adcOK       bool
+	crashStatus int
+	crashBody   string
 }
 
 func useFirebase(t *testing.T) *fbFake {
@@ -29,8 +36,15 @@ func useFirebase(t *testing.T) *fbFake {
 		switch {
 		case strings.HasSuffix(r.URL.Path, ":runReport"):
 			io.WriteString(w, `{"metricHeaders":[{"name":"totalRevenue"},{"name":"purchaseRevenue"},{"name":"totalAdRevenue"}],"rows":[{"metricValues":[{"value":"12.5"},{"value":"10"},{"value":"2.5"}]}]}`)
-		case strings.HasSuffix(r.URL.Path, ":queryCrashlytics"):
-			io.WriteString(w, `{"issues":[{"issueId":"i1","title":"NPE","events":{"count":"4","affectedUsers":"3"}}]}`)
+		case strings.HasSuffix(r.URL.Path, "/androidApps"):
+			io.WriteString(w, `{"apps":[{"appId":"1:111:android:abc","packageName":"com.dallaslabs.venus"},{"appId":"1:111:android:def","packageName":"other.pkg"}]}`)
+		case strings.HasSuffix(r.URL.Path, "/reports/topIssues"):
+			if f.crashStatus != 0 {
+				w.WriteHeader(f.crashStatus)
+				io.WriteString(w, f.crashBody)
+				return
+			}
+			io.WriteString(w, `{"groups":[{"issue":{"id":"i1","title":"NPE","errorType":"FATAL"},"metrics":[{"eventsCount":"4","impactedUsersCount":"3","totalUsersCount":"100"}]}]}`)
 		case r.URL.Path == "/v1beta/accountSummaries":
 			io.WriteString(w, `{"accountSummaries":[{"account":"accounts/1","displayName":"Dallas","propertySummaries":[{"property":"properties/424242424","displayName":"Venus - GA4"}]}]}`)
 		default:
@@ -38,6 +52,19 @@ func useFirebase(t *testing.T) *fbFake {
 			w.WriteHeader(404)
 		}
 	}))
+	oldADC := newFirebaseADCClient
+	newFirebaseADCClient = func(project string) (*firebase.Client, error) {
+		if !f.adcOK {
+			return nil, errors.New("no adc in tests")
+		}
+		okSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"groups":[{"issue":{"id":"i9","title":"ADC"},"metrics":[{"eventsCount":"2","impactedUsersCount":"1"}]}]}`)
+		}))
+		t.Cleanup(okSrv.Close)
+		return firebase.NewClientWithHTTP(project, okSrv.Client(), okSrv.URL), nil
+	}
+	t.Cleanup(func() { newFirebaseADCClient = oldADC })
 	old := newFirebaseClient
 	newFirebaseClient = func(keyFile, project string) (*firebase.Client, error) {
 		f.mu.Lock()
@@ -53,6 +80,7 @@ func useFirebase(t *testing.T) *fbFake {
 func TestFirebasePerAppResolution(t *testing.T) {
 	newFixture(t)
 	t.Setenv("FIREBASE_PROJECT_ID", "")
+	t.Setenv("FIREBASE_APPS_FILE", filepath.Join(t.TempDir(), "none.json"))
 	f := useFirebase(t)
 
 	// the registry knows the project of venus, but no GA4 property yet: metrics refuses with the exact fix
@@ -62,7 +90,7 @@ func TestFirebasePerAppResolution(t *testing.T) {
 	}
 	// crashes only need the project
 	env, code = runJSON(t, "firebase", "crashes", "--app", "venus", "--days", "7")
-	if code != 0 || f.projects[len(f.projects)-1] != "venuscare-49a7b" || f.paths[len(f.paths)-1] != "/v1beta/projects/venuscare-49a7b:queryCrashlytics" {
+	if code != 0 || f.projects[len(f.projects)-1] != "venuscare-49a7b" || f.paths[len(f.paths)-1] != "/v1alpha/projects/111/apps/1:111:android:abc/reports/topIssues" {
 		t.Fatalf("crashes: %d %v %v %v", code, env["error"], f.projects, f.paths)
 	}
 	// an app without any mapping
@@ -121,5 +149,37 @@ func TestProjectSetRejectsKeysAsFirebaseIds(t *testing.T) {
 		if code != 2 {
 			t.Fatalf("%v: want usage error, got %d %v", args, code, env["error"])
 		}
+	}
+}
+
+// Crashlytics moved to the v1alpha reports API: the app id comes from the shared registry file, 403 names the role,
+// a disabled API names the gcloud command.
+func TestFirebaseCrashesV1alpha(t *testing.T) {
+	newFixture(t)
+	file := filepath.Join(t.TempDir(), "firebase-apps.json")
+	os.WriteFile(file, []byte(`{"apps":{"venus":{"firebase_project":"venuscare-49a7b","android_package":"com.dallaslabs.venus","firebase_app_id_android":"1:222:android:fff"}}}`), 0o600)
+	t.Setenv("FIREBASE_APPS_FILE", file)
+	f := useFirebase(t)
+	env, code := runJSON(t, "firebase", "crashes", "--app", "venus")
+	r := resultOf(t, env)
+	if code != 0 || f.paths[len(f.paths)-1] != "/v1alpha/projects/222/apps/1:222:android:fff/reports/topIssues" || r["total_crashes"] != 4.0 || r["affected_users"] != 3.0 || r["crash_free_rate"] != 0.97 {
+		t.Fatalf("crashes: %d %v %v", code, mustJSON(env), f.paths)
+	}
+	f.crashStatus, f.crashBody = 403, `{"error":{"code":403,"message":"denied","status":"PERMISSION_DENIED"}}`
+	env, code = runJSON(t, "firebase", "crashes", "--app", "venus")
+	if code != 5 || errCode(env) != "HUMAN_ACTION_REQUIRED" || !strings.Contains(mustJSON(env["error"]), "roles/firebasecrashlytics.viewer") {
+		t.Fatalf("403: %d %v", code, mustJSON(env["error"]))
+	}
+	// the service account lacks the role but gcloud application-default credentials work: fall back, with a warning
+	f.adcOK = true
+	env, code = runJSON(t, "firebase", "crashes", "--app", "venus")
+	if code != 0 || resultOf(t, env)["total_crashes"] != 2.0 || !strings.Contains(mustJSON(env["warnings"]), "FIREBASE_CREDENTIAL_FALLBACK") {
+		t.Fatalf("adc fallback: %d %v", code, mustJSON(env))
+	}
+	f.adcOK = false
+	f.crashStatus, f.crashBody = 403, `{"error":{"code":403,"message":"Firebase Crashlytics API has not been used in project 983 before or it is disabled.","status":"PERMISSION_DENIED","details":[{"reason":"SERVICE_DISABLED","metadata":{"service":"firebasecrashlytics.googleapis.com","consumer":"projects/983"}}]}}`
+	env, code = runJSON(t, "firebase", "crashes", "--app", "venus")
+	if code != 5 || !strings.Contains(mustJSON(env["error"]), "gcloud services enable firebasecrashlytics.googleapis.com --project 983") {
+		t.Fatalf("disabled: %d %v", code, mustJSON(env["error"]))
 	}
 }

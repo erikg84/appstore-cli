@@ -50,8 +50,12 @@ func ResolveFirebase(alias string, app App, prof *Profile) FirebaseTarget {
 		t.Project, t.ProjectSource = prof.FirebaseProject, "profile"
 	case app.FirebaseProjectID != "":
 		t.Project, t.ProjectSource = app.FirebaseProjectID, "registry"
-	case os.Getenv("FIREBASE_PROJECT_ID") != "":
-		t.Project, t.ProjectSource = os.Getenv("FIREBASE_PROJECT_ID"), "env-global"
+	default:
+		if e, ok := FirebaseApp(alias); ok && e.FirebaseProject != "" && ValidFirebaseProject(e.FirebaseProject) {
+			t.Project, t.ProjectSource = e.FirebaseProject, "apps-file"
+		} else if os.Getenv("FIREBASE_PROJECT_ID") != "" {
+			t.Project, t.ProjectSource = os.Getenv("FIREBASE_PROJECT_ID"), "env-global"
+		}
 	}
 	switch {
 	case os.Getenv("APPCTL_GA4_PROPERTY_"+key) != "":

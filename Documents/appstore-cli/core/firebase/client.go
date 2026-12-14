@@ -126,46 +126,6 @@ func parseMetrics(data map[string]any, days int) store.AppMetrics {
 	return m
 }
 
-// GetCrashReport fetches crash issues from Firebase Crashlytics.
-func (c *Client) GetCrashReport(androidPackage string, days int) (store.CrashReport, error) {
-	url := c.api("firebasecrashlytics.googleapis.com", fmt.Sprintf("/v1beta/projects/%s:queryCrashlytics", c.projectID))
-	end := time.Now().UTC()
-	start := end.AddDate(0, 0, -days)
-	body := map[string]any{
-		"filter": fmt.Sprintf(`package_name = "%s"`, androidPackage),
-		"timeRange": map[string]string{
-			"startTime": start.Format(time.RFC3339),
-			"endTime":   end.Format(time.RFC3339),
-		},
-	}
-	data, err := c.postJSON(url, body)
-	if err != nil {
-		return store.CrashReport{}, fmt.Errorf("Crashlytics: %w (ensure service account has Firebase Crashlytics Viewer)", err)
-	}
-	return parseCrashes(data, days), nil
-}
-
-func parseCrashes(data map[string]any, days int) store.CrashReport {
-	r := store.CrashReport{Period: fmt.Sprintf("%dd", days)}
-	issues, _ := data["issues"].([]any)
-	for _, issue := range issues {
-		im, _ := issue.(map[string]any)
-		ev, _ := im["events"].(map[string]any)
-		var count, users int
-		fmt.Sscanf(fmt.Sprint(ev["count"]), "%d", &count)
-		fmt.Sscanf(fmt.Sprint(ev["affectedUsers"]), "%d", &users)
-		r.TotalCrashes += count
-		r.AffectedUsers += users
-		r.TopIssues = append(r.TopIssues, map[string]any{
-			"id":             im["issueId"],
-			"title":          im["title"],
-			"count":          count,
-			"affected_users": users,
-		})
-	}
-	return r
-}
-
 // ── HTTP helper ───────────────────────────────────────────────────────────────
 
 func (c *Client) postJSON(url string, body map[string]any) (map[string]any, error) {
@@ -177,10 +137,23 @@ func (c *Client) postJSON(url string, body map[string]any) (map[string]any, erro
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(raw))
+		return nil, newHTTPError(resp.StatusCode, raw)
 	}
 	var result map[string]any
 	return result, json.Unmarshal(raw, &result)
+}
+
+func (c *Client) getJSON(url string, out any) error {
+	resp, err := c.http.Get(url)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	if resp.StatusCode >= 300 {
+		return newHTTPError(resp.StatusCode, raw)
+	}
+	return json.Unmarshal(raw, out)
 }
 
 // GetRevenue reads revenue from the GA4 Data API: total, in-app purchase and ad revenue. GA4 books
