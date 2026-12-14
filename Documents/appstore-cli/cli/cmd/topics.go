@@ -198,8 +198,11 @@ Hosts (ssh aliases): macbook-pro, mac-studio, mac-mini, dualrig, singlerig, dell
   appctl self install --hosts mac-studio --yes
   appctl self rollback --host mac-studio --yes
 Each install builds for the host's OS/arch (detected over ssh), copies to ~/.local/share/appctl/releases/<id>, repoints ~/.local/bin/appctl
-by symlink, verifies "appctl --version" and keeps the previous target for rollback. Windows hosts have no POSIX shell and are reported
-unsupported (install by hand).
+by symlink, verifies "appctl --version" and keeps the previous target for rollback. It then checks that plain "appctl" resolves to the new
+build in the host's login shells (bash -lc, zsh -c) and reports shadowing with the exact fix; --fix-path puts ~/.local/bin first in
+~/.zshenv, ~/.profile and ~/.bash_profile (backups, idempotent, never sudo). Go and the source checkout are located automatically (see
+"appctl help self install"). Windows hosts get appctl.exe in %USERPROFILE%\.local\bin with appctl.exe.previous as the rollback copy.
+Verify the whole fleet in one call: appctl self status --hosts all (build id, path, hosts behind the current commit).
 `)},
 	"troubleshooting-index": {"troubleshooting-index", "Symptom to command", func() string {
 		rows := [][2]string{
@@ -237,7 +240,7 @@ unsupported (install by hand).
 			"- First-time screenshots, privacy forms, Play data-safety and content-rating forms are console-only.",
 			"- A locked login keychain can only be unlocked by a person typing the password.",
 			"- Age-rating answers are decisions about the app; appctl will not choose them.",
-			"- Windows fleet hosts are not supported by appctl self install (no POSIX shell).",
+			"- Windows fleet hosts: appctl self install works, but the Windows user PATH is never edited by appctl (a human_action is printed); this path is verified with fakes only.",
 		}, "\n") + "\n"
 	}},
 	"frictions": {"frictions", "Known frictions and what handles each", func() string { return renderFrictionsText() }},

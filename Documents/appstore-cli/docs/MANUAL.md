@@ -226,8 +226,11 @@ Hosts (ssh aliases): macbook-pro, mac-studio, mac-mini, dualrig, singlerig, dell
   appctl self install --hosts mac-studio --yes
   appctl self rollback --host mac-studio --yes
 Each install builds for the host's OS/arch (detected over ssh), copies to ~/.local/share/appctl/releases/<id>, repoints ~/.local/bin/appctl
-by symlink, verifies "appctl --version" and keeps the previous target for rollback. Windows hosts have no POSIX shell and are reported
-unsupported (install by hand).
+by symlink, verifies "appctl --version" and keeps the previous target for rollback. It then checks that plain "appctl" resolves to the new
+build in the host's login shells (bash -lc, zsh -c) and reports shadowing with the exact fix; --fix-path puts ~/.local/bin first in
+~/.zshenv, ~/.profile and ~/.bash_profile (backups, idempotent, never sudo). Go and the source checkout are located automatically (see
+"appctl help self install"). Windows hosts get appctl.exe in %USERPROFILE%\.local\bin with appctl.exe.previous as the rollback copy.
+Verify the whole fleet in one call: appctl self status --hosts all (build id, path, hosts behind the current commit).
 ```
 
 ### Permanent limitations (do not retry around them) (`appctl help limitations`)
@@ -240,7 +243,7 @@ unsupported (install by hand).
 - First-time screenshots, privacy forms, Play data-safety and content-rating forms are console-only.
 - A locked login keychain can only be unlocked by a person typing the password.
 - Age-rating answers are decisions about the app; appctl will not choose them.
-- Windows fleet hosts are not supported by appctl self install (no POSIX shell).
+- Windows fleet hosts: appctl self install works, but the Windows user PATH is never edited by appctl (a human_action is printed); this path is verified with fakes only.
 ```
 
 ### Symptom to command (`appctl help troubleshooting-index`)
@@ -4777,9 +4780,9 @@ SEE ALSO
 ### appctl self
 
 ```text
-appctl self - Install, roll back and roll out appctl itself across the fleet
+appctl self - Install, roll back, roll out and check appctl itself across the fleet
 
-Fleet install of the CLI: build per OS/arch, install to $HOME/.local/share/appctl/releases/<id>, switch $HOME/.local/bin/appctl by symlink, verify the version, roll back with one command.
+Fleet install of the CLI: build per OS/arch, install to $HOME/.local/share/appctl/releases/<id>, switch $HOME/.local/bin/appctl by symlink, verify the build and the login-shell PATH, roll back with one command, and report which hosts are behind.
 
 USAGE
   appctl self
@@ -4788,6 +4791,7 @@ SUBCOMMANDS
   install            Build appctl for each host's OS/arch and install it with a rollback point
   rollback           Point appctl on each host back at the previous release
   rollout            Install on many hosts, one after another, stopping at the first failure
+  status             Show the installed build, its path and which hosts are behind the current commit
 
 SEE ALSO
   appctl capabilities --command "self"
@@ -4799,7 +4803,11 @@ SEE ALSO
 ```text
 appctl self install - Build appctl for each host's OS/arch and install it with a rollback point
 
-For each host: detect the platform over ssh (uname -sm), cross-build with CGO disabled and the version stamped in, copy it to $HOME/.local/share/appctl/releases/<version>-<time>/appctl, remember the previous symlink target in $HOME/.local/share/appctl/previous, atomically repoint $HOME/.local/bin/appctl and verify "appctl --version". A failed verification marks the host failed and names the rollback command. The local machine is handled without ssh. Hosts without a POSIX shell (Windows) are reported unsupported: install those by hand. Without --yes only the plan is printed.
+For each host: detect the platform over ssh (uname -sm; if uname fails, cmd /c ver identifies Windows), cross-build with CGO disabled and version, commit and source directory stamped in, copy it to $HOME/.local/share/appctl/releases/<version>-<time>/appctl, remember the previous symlink target in $HOME/.local/share/appctl/previous, atomically repoint $HOME/.local/bin/appctl and verify "appctl --version". Then it checks what plain "appctl" resolves to in the host's login shells (bash -lc, zsh -c) and reports shadowing as a warning with the exact fix; a directory that needs sudo becomes a human_action (appctl never uses sudo). --fix-path appends the PATH line to ~/.zshenv, ~/.profile and ~/.bash_profile (bash login shells skip ~/.profile when ~/.bash_profile exists), backs each file up as <file>.bak-pre-appctl-path, and marks the line with "# appctl-path" so re-runs change nothing.
+
+PREREQUISITES it locates itself and names when missing: the Go toolchain (PATH, $GOROOT/bin, /opt/homebrew/bin, /usr/local/go/bin, ~/go/bin, ~/sdk/go*/bin) and the source checkout (--src, $APPCTL_SRC, source_dir in $APPCTL_HOME/config.json, the binary's own build metadata, its checkout, the cwd, known default paths). The first successful install records source_dir. A failed go build puts its stderr in result.hosts[].detail.
+
+WINDOWS (blackprime, blackpicollo): cross-builds windows/amd64 appctl.exe, scp to %USERPROFILE%\.local\bin\appctl.new.exe, keeps the current copy as appctl.exe.previous, moves the new one in place and verifies "appctl.exe --help". The Windows user PATH is never edited automatically: a shadowing copy (e.g. in %USERPROFILE%\.cargo\bin) is reported with a PowerShell human_action. Other operating systems are reported unsupported_os with manual steps. The local machine is handled without ssh. Without --yes only the plan is printed.
 
 WHEN TO USE
   A new appctl build must reach the fleet.
@@ -4809,10 +4817,11 @@ USAGE
 
 FLAGS
   --dry-run                      bool      Print the plan only
+  --fix-path                     bool      Idempotently put $HOME/.local/bin first on PATH in ~/.zshenv, ~/.profile and ~/.bash_profile (backups <file>.bak-pre-appctl-path); POSIX hosts only, never sudo
   --host                         string    Alias of --hosts for a single host
   --hosts                        string    Comma-separated ssh aliases, or all (macbook-pro,mac-studio,mac-mini,dualrig,singlerig,dell-xps,blackprime,blackpicollo)
   --out                          string    Directory for cross-built binaries (default: a temp dir)
-  --src                          string    appctl cli module directory to build from (default: found from the cwd or $APPCTL_SRC)
+  --src                          string    appctl cli module directory to build from (default: $APPCTL_SRC, source_dir in $APPCTL_HOME/config.json, this binary's build metadata, its checkout, the cwd, then known default paths)
   --yes                          bool      Apply (default: print the plan)
 
 EXIT CODES
@@ -4823,14 +4832,17 @@ EXIT CODES
 
 JSON OUTPUT (-o json: one envelope on stdout; command data is `result`)
   result.version: string
+  result.current: object (optional)
   result.hosts: [object]
   result.applied: bool
+  result.behind_hosts: [string] (optional)
+  result.next: string (optional)
 
 EXAMPLES
   appctl self install --hosts mac-studio --yes
-  appctl self install --hosts all
+  appctl self install --hosts all --fix-path
   appctl self install --hosts dell-xps --yes
-      # unsupported/unreachable hosts are reported per host
+      # missing Go or source is named as the missing prerequisite
   appctl self install --hosts mac-studio
   appctl self install --hosts mac-studio --yes
   appctl self install --hosts nowhere --yes
@@ -4867,7 +4879,7 @@ SEE ALSO
 ```text
 appctl self rollback - Point appctl on each host back at the previous release
 
-Reads $HOME/.local/share/appctl/previous on each host and repoints $HOME/.local/bin/appctl at it (the release you rolled back from becomes the new previous, so running it twice flips back). Fails with SELF_INSTALL_FAILED when a host has no rollback point.
+Reads $HOME/.local/share/appctl/previous on each host (Windows: swaps appctl.exe and appctl.exe.previous in %USERPROFILE%\.local\bin) and repoints $HOME/.local/bin/appctl at it (the release you rolled back from becomes the new previous, so running it twice flips back). Fails with SELF_INSTALL_FAILED when a host has no rollback point.
 
 WHEN TO USE
   The new build misbehaves on a host.
@@ -4879,8 +4891,6 @@ FLAGS
   --dry-run                      bool      Print the plan only
   --host                         string    Alias of --hosts for a single host
   --hosts                        string    Comma-separated ssh aliases, or all (macbook-pro,mac-studio,mac-mini,dualrig,singlerig,dell-xps,blackprime,blackpicollo)
-  --out                          string    Directory for cross-built binaries (default: a temp dir)
-  --src                          string    appctl cli module directory to build from (default: found from the cwd or $APPCTL_SRC)
   --yes                          bool      Apply (default: print the plan)
 
 EXIT CODES
@@ -4891,8 +4901,11 @@ EXIT CODES
 
 JSON OUTPUT (-o json: one envelope on stdout; command data is `result`)
   result.version: string
+  result.current: object (optional)
   result.hosts: [object]
   result.applied: bool
+  result.behind_hosts: [string] (optional)
+  result.next: string (optional)
 
 EXAMPLES
   appctl self rollback --host mac-studio --yes
@@ -4934,7 +4947,7 @@ SEE ALSO
 ```text
 appctl self rollout - Install on many hosts, one after another, stopping at the first failure
 
-Rolls the current build out to the listed hosts in order via the install procedure. Use --dry-run first. After a failure the remaining hosts are untouched; fix or roll back that host and run again (installs are idempotent: a new release id is created each time).
+Rolls the current build out to the listed hosts in order via the install procedure (same prerequisites, same Windows support, same --fix-path). Use --dry-run first, and "appctl self status --hosts all" afterwards to verify the whole fleet in one call. Installs are idempotent: a new release id is created each time.
 
 WHEN TO USE
   Updating several hosts in order.
@@ -4944,10 +4957,11 @@ USAGE
 
 FLAGS
   --dry-run                      bool      Print the plan only
+  --fix-path                     bool      Idempotently put $HOME/.local/bin first on PATH in ~/.zshenv, ~/.profile and ~/.bash_profile (backups <file>.bak-pre-appctl-path); POSIX hosts only, never sudo
   --host                         string    Alias of --hosts for a single host
   --hosts                        string    Comma-separated ssh aliases, or all (macbook-pro,mac-studio,mac-mini,dualrig,singlerig,dell-xps,blackprime,blackpicollo)
   --out                          string    Directory for cross-built binaries (default: a temp dir)
-  --src                          string    appctl cli module directory to build from (default: found from the cwd or $APPCTL_SRC)
+  --src                          string    appctl cli module directory to build from (default: $APPCTL_SRC, source_dir in $APPCTL_HOME/config.json, this binary's build metadata, its checkout, the cwd, then known default paths)
   --yes                          bool      Apply (default: print the plan)
 
 EXIT CODES
@@ -4958,18 +4972,21 @@ EXIT CODES
 
 JSON OUTPUT (-o json: one envelope on stdout; command data is `result`)
   result.version: string
+  result.current: object (optional)
   result.hosts: [object]
   result.applied: bool
+  result.behind_hosts: [string] (optional)
+  result.next: string (optional)
 
 EXAMPLES
   appctl self rollout --hosts all --dry-run
-  appctl self rollout --hosts macbook-pro,mac-studio,mac-mini --yes
+  appctl self rollout --hosts macbook-pro,mac-studio,mac-mini --fix-path --yes
   appctl self rollout --hosts blackprime --yes
-      # Windows: reported unsupported
+      # Windows: appctl.exe in %USERPROFILE%\.local\bin
   appctl self rollout --hosts all --dry-run
   appctl self rollout --hosts macbook-pro,mac-studio --yes
   appctl self rollout --hosts blackprime --yes
-      # Windows hosts are reported unsupported: install by hand  [FAILURE SCENARIO]
+      # Windows: appctl.exe goes to %USERPROFILE%\.local\bin; a missing Go toolchain or source checkout is named as the failing prerequisite  [FAILURE SCENARIO]
 
 COMMON ERRORS
   SELF_INSTALL_FAILED                  exit 5  Installing appctl on a host failed or the installed version does not match.
@@ -4992,6 +5009,76 @@ NOTES
 SEE ALSO
   guide fleet-rollout
   appctl capabilities --command "self rollout"
+  appctl help troubleshooting-index
+```
+
+### appctl self status
+
+```text
+appctl self status - Show the installed build, its path and which hosts are behind the current commit
+
+Read-only. For each host: installed build id (version and commit from "appctl --version"), the install path, what plain "appctl" resolves to in a login shell (bash -lc, zsh -c; Windows: where appctl) with shadowing warnings, and whether the host is behind the commit of the source checkout. result.behind_hosts and result.next give the rollout command. Without --hosts only this machine is checked.
+
+WHEN TO USE
+  After a rollout, or whenever an agent must know which hosts run which build.
+
+PREREQUISITES
+  - ssh aliases that work non-interactively (BatchMode)
+
+USAGE
+  appctl self status [flags]
+
+FLAGS
+  --host                         string    Alias of --hosts for a single host
+  --hosts                        string    Comma-separated ssh aliases, or all (macbook-pro,mac-studio,mac-mini,dualrig,singlerig,dell-xps,blackprime,blackpicollo)
+  --src                          string    appctl cli module directory to build from (default: $APPCTL_SRC, source_dir in $APPCTL_HOME/config.json, this binary's build metadata, its checkout, the cwd, then known default paths)
+
+EXIT CODES
+  0  ok           The command succeeded (verdict pass, or warn with only informational warnings).
+  1  failure      Generic or unclassified failure; read error.code and error.message.
+  2  usage        Bad flags, arguments or unsupported flag combination. Nothing was sent to a store.
+  3  not_found    Unknown app alias, missing App Store Connect id / Play package, or the target version/track does not exist.
+
+JSON OUTPUT (-o json: one envelope on stdout; command data is `result`)
+  result.version: string
+  result.current: object (optional)
+  result.hosts: [object]
+  result.applied: bool
+  result.behind_hosts: [string] (optional)
+  result.next: string (optional)
+
+EXAMPLES
+  appctl self status --hosts all
+  appctl self status --hosts mac-studio,dualrig -o json
+  appctl self status --hosts deadhost
+      # unreachable hosts are reported per host
+  appctl self status --hosts all
+  appctl self status --hosts mac-studio -o json
+  appctl self status --hosts deadhost
+      # reported unreachable per host  [FAILURE SCENARIO]
+
+COMMON ERRORS
+  SELF_INSTALL_FAILED                  exit 5  Installing appctl on a host failed or the installed version does not match.
+      fix: Run `appctl self rollback --host <host> --yes` to restore the previous binary, then retry.
+  HOST_UNREACHABLE                     exit 6  A fleet host cannot be reached over ssh.
+      fix: Check the alias exists in ~/.ssh/config and the host is on; retry.
+  USAGE_ERROR                          exit 2  Bad flags, arguments or command.
+      fix: Correct the command line using `appctl capabilities --command "<command>"`.
+  (every code: appctl errors; guide: appctl help troubleshooting-index)
+
+SIDE EFFECTS
+  - None: read-only.
+
+UNDO
+  Nothing to undo.
+
+NOTES
+  Read-only: runs appctl --version and PATH probes on the hosts.
+
+SEE ALSO
+  self rollout
+  guide fleet-rollout
+  appctl capabilities --command "self status"
   appctl help troubleshooting-index
 ```
 
@@ -7388,7 +7475,7 @@ Exit codes: 0 ok, 1 failure, 2 usage, 3 not found, 4 auth, 5 precondition/human 
 
 Generated by `appctl docs --coverage` (also `appctl help coverage`). Every manual step of the Weekend Playbook 1.1.0 and Cabinet Doors 5.0.1 releases maps to an appctl command and a test; `TestCoverageAndFrictions` fails if a row points to a command, flag or test that does not exist.
 
-Rows: 63
+Rows: 68
 
 | Platform | Manual step | appctl | Test | Status |
 |---|---|---|---|---|
@@ -7447,12 +7534,17 @@ Rows: 63
 | BOTH | Fleet install with rollback | `appctl self install` | `TestSelfAndRemote` | codified |
 | BOTH | Fleet rollback | `appctl self rollback` | `TestSelfAndRemote` | codified |
 | BOTH | Fleet rollout over the ssh aliases | `appctl self rollout --hosts` | `TestSelfAndRemote` | codified |
+| BOTH | Find Go and the source checkout on a minimal-PATH ssh host; show go build stderr | `appctl self install --src` | `TestSelfPrerequisites` | codified |
+| BOTH | Verify plain appctl resolves to the new build on the login-shell PATH; report shadowing | `appctl self install` | `TestSelfPathVerification` | codified |
+| BOTH | Put ~/.local/bin first in ~/.zshenv, ~/.profile, ~/.bash_profile (backups, idempotent) | `appctl self install --fix-path` | `TestSelfPathVerification` | codified |
+| BOTH | Windows host install with previous-copy rollback (appctl.exe) | `appctl self rollback` | `TestSelfWindows` | codified |
+| BOTH | Which hosts run which build, and which are behind main | `appctl self status --hosts` | `TestSelfStatus` | codified |
 | BOTH | Long builds exceed tool timeouts: tracked background jobs, never pkill | `appctl jobs cancel` | `TestJobs` | codified |
 | BOTH | Run a build/sign/release detached and collect it later | `appctl release run --detach` | `TestJobs` | codified |
 | BOTH | Remote steps through a shipped script, never inline quoting | `appctl remote run --script-file` | `TestSelfAndRemote` | codified |
 | BOTH | Missing helper tools reported with install commands; no gh dependency | `appctl project check` | `TestProjectCheckFrictions` | codified |
 | BOTH | Self-documenting CLI: long help, topics, manual | `appctl docs --all` | `TestHelpSystem` | codified |
-| BOTH | Windows hosts (blackprime) fleet install | `appctl self install` | `TestSelfAndRemote` | partial: Windows has no POSIX shell over ssh in this fleet: reported unsupported, installed by hand |
+| BOTH | Edit the Windows user PATH so appctl.exe wins over old cargo builds | `appctl self status --hosts` | `TestSelfWindows` | partial: appctl prints the exact PowerShell human_action but never edits the Windows PATH itself |
 | IOS | Reply to App Review in the Resolution Center | `appctl help limitations` | `TestResolutionCenterIsDocumentedAsUnavailable` | partial: not in the public App Store Connect API; documented, not codifiable |
 | IOS | Unlock the signing keychain | `appctl sign ios --check-host` | `TestSignIOS` | partial: only the owner can type the password; appctl detects, stops with the exact command and resumes |
 
@@ -7473,4 +7565,8 @@ Rows: 63
 | 11 | BSD/zsh quoting, hung heredocs, quoting over ssh | Remote steps are shipped as scripts on stdin (bash -s); appctl remote run does it for one-off steps | `appctl remote run --script-file` | `TestSelfAndRemote` |
 | 12 | CI keychains/certs/profiles created by past automation polluted the account | sign ios never creates certs or profiles; preflight refuses without an active Distribution cert and ACTIVE profile, and treats duplicate ACTIVE profiles as a blocker with signing profiles delete as next action | `appctl signing profiles delete` | `TestSignIOS` |
 | 13 | Export worked only after the owner unlocked the keychain; export script hand-written | sign ios generates the export; --check-host tests (without prompting) reachability, keychain and identity before a long archive; a locked keychain stops with the exact unlock command and resumes | `appctl sign ios --check-host` | `TestSignIOS` |
+| 14 | self rollout failed on every host over ssh: no Go on the minimal PATH, no APPCTL_SRC, only 'exit status 1' | self install locates Go itself (PATH, $GOROOT, /opt/homebrew/bin, /usr/local/go/bin, ~/go/bin), resolves the source from --src, $APPCTL_SRC, source_dir in $APPCTL_HOME/config.json, build metadata, the cwd and known paths, names the missing prerequisite and puts go build stderr in result.hosts[].detail | `appctl self install --src` | `TestSelfPrerequisites` |
+| 15 | After install plain appctl still ran an old /usr/local/bin copy; bash login shells skipped ~/.profile | self install checks bash -lc and zsh -c command -v appctl, reports shadowing with the exact fix (sudo steps as human_action), --fix-path edits ~/.zshenv, ~/.profile and ~/.bash_profile idempotently with backups | `appctl self install --fix-path` | `TestSelfPathVerification` |
+| 16 | Windows hosts were reported 'unreachable: ssh exited with status 1' | detectPlatform falls back to cmd /c ver; Windows gets appctl.exe in %USERPROFILE%\.local\bin with appctl.exe.previous; other OSes are unsupported_os with manual steps; real unreachability is still HOST_UNREACHABLE | `appctl self install` | `TestSelfWindows` |
+| 17 | A rollout could not be verified in one call | self status --hosts all prints installed build id (version + commit), path, login-shell resolution and which hosts are behind the current commit, with the rollout command | `appctl self status --hosts all` | `TestSelfStatus` |
 

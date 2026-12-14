@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -38,81 +37,6 @@ func TestReleaseVerifyAndOnboard(t *testing.T) {
 	env, code = runJSON(t, "onboard", "brand-new-app", "--offline")
 	if code != 5 || !strings.Contains(mustJSON(env), "core/config/config.go") {
 		t.Fatalf("unknown app onboarding: %d %v", code, mustJSON(env))
-	}
-}
-
-func TestSelfAndRemote(t *testing.T) {
-	newFixture(t)
-	dist := t.TempDir()
-	var installed []string
-	useProc(t, func(s procSpec) (procResult, error) {
-		switch {
-		case s.Name == "ssh" && strings.Contains(s.Stdin, "uname -sm"):
-			switch s.Args[len(s.Args)-2] {
-			case "winhost":
-				return procResult{Tail: "'uname' is not recognized"}, nil
-			case "deadhost":
-				return procResult{}, errors.New("ssh: connect refused")
-			}
-			return procResult{Tail: "Linux x86_64"}, nil
-		case s.Name == "go":
-			for i, a := range s.Args {
-				if a == "-o" {
-					_ = os.WriteFile(s.Args[i+1], []byte("bin"), 0o755)
-				}
-			}
-		case s.Name == "ssh" && strings.Contains(s.Stdin, ".local/bin/appctl"):
-			if strings.Contains(s.Stdin, "previous\"") && strings.Contains(s.Stdin, "NO_PREVIOUS") && s.Args[len(s.Args)-2] == "fresh" {
-				return procResult{Tail: "NO_PREVIOUS"}, errors.New("exit 3")
-			}
-			installed = append(installed, s.Args[len(s.Args)-2])
-			return procResult{Tail: "appctl version dev"}, nil
-		}
-		return procResult{}, nil
-	})
-	src := t.TempDir()
-	env, code := runJSON(t, "self", "rollout", "--hosts", "linux1,winhost,deadhost", "--src", src, "--out", dist, "--dry-run")
-	hosts := resultOf(t, env)["hosts"].([]any)
-	st := map[string]string{}
-	for _, h := range hosts {
-		m := h.(map[string]any)
-		st[m["host"].(string)] = m["status"].(string)
-	}
-	if code != 0 || st["linux1"] != "planned" || st["winhost"] != "unsupported" || st["deadhost"] != "failed" {
-		t.Fatalf("plan: %d %v", code, st)
-	}
-	if len(installed) != 0 {
-		t.Fatal("dry run installed")
-	}
-	env, code = runJSON(t, "self", "install", "--hosts", "linux1", "--src", src, "--out", dist, "--yes")
-	if code != 0 || len(installed) != 1 || installed[0] != "linux1" {
-		t.Fatalf("install: %d %v %v", code, env["error"], installed)
-	}
-	if _, err := os.Stat(filepath.Join(dist, "appctl-linux-amd64")); err != nil {
-		t.Fatalf("cross build output missing: %v", err)
-	}
-	env, code = runJSON(t, "self", "rollback", "--host", "linux1", "--yes")
-	if code != 0 {
-		t.Fatalf("rollback: %d %v", code, env["error"])
-	}
-	env, code = runJSON(t, "self", "rollback", "--host", "fresh", "--yes")
-	if code != 5 || errCode(env) != "SELF_INSTALL_FAILED" {
-		t.Fatalf("no rollback point: %d %v", code, env["error"])
-	}
-	env, code = runJSON(t, "self", "install", "--hosts", "deadhost", "--src", src, "--out", dist, "--yes")
-	if code == 0 {
-		t.Fatal("unreachable host must fail")
-	}
-	// remote run ships the script on stdin, never inline
-	fp := useProc(t, func(s procSpec) (procResult, error) { return procResult{Tail: "done"}, nil })
-	runJSON(t, "remote", "run", "linux1", "--script", "echo 'quoted \"stuff\"' *.ipa")
-	if len(fp.Calls) != 0 {
-		t.Fatal("remote run without --yes executed")
-	}
-	env, code = runJSON(t, "remote", "run", "linux1", "--script", "echo 'quoted \"stuff\"' *.ipa", "--yes")
-	c := fp.Calls[0]
-	if code != 0 || c.Name != "ssh" || !strings.Contains(c.Stdin, "*.ipa") || strings.Contains(strings.Join(c.Args, " "), "*.ipa") {
-		t.Fatalf("remote run: %d %+v", code, c)
 	}
 }
 

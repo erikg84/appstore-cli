@@ -423,6 +423,7 @@ a password source (names only), Xcode project/scheme/bundle id/team id, signing 
 				return die(err)
 			}
 			res := runProjectChecks(alias, app, probe)
+			recordSourceDir(selfSrcDefault()) // remembered for appctl self install (best effort)
 			if record {
 				recordKeystorePath(alias, res)
 			}

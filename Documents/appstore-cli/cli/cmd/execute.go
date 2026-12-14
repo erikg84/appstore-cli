@@ -20,6 +20,36 @@ import (
 // Version is set at build time: -ldflags "-X github.com/dallaslabs/appctl/cli/cmd.Version=1.2.3".
 var Version = ""
 
+// Commit and SourceDir are stamped by `appctl self install`:
+// -X .../cmd.Commit=<git sha> -X .../cmd.SourceDir=<checkout the build came from>.
+var (
+	Commit    = ""
+	SourceDir = ""
+)
+
+// buildCommit returns the stamped commit, else the VCS revision of a `go build`.
+func buildCommit() string {
+	if Commit != "" {
+		return Commit
+	}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range info.Settings {
+			if s.Key == "vcs.revision" {
+				return s.Value
+			}
+		}
+	}
+	return ""
+}
+
+// buildID is what `appctl --version` prints: version plus commit, so a rollout can be verified.
+func buildID() string {
+	if c := buildCommit(); c != "" {
+		return appctlVersion() + " commit " + c
+	}
+	return appctlVersion()
+}
+
 // appctlVersion returns the build version, falling back to VCS info.
 func appctlVersion() string {
 	if Version != "" {

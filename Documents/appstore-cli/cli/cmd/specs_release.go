@@ -167,12 +167,15 @@ func init() {
 	for _, p := range []string{"self install", "self rollback", "self rollout"} {
 		regSpec(p, capSpec{Mutating: false, NeedsYes: true, Journal: true, Modes: mDry, Result: selfResult{}, Errors: selfErrs, Note: "Touches only $HOME/.local/bin/appctl and $HOME/.local/share/appctl on the target hosts."})
 	}
+	regSpec("self status", capSpec{Modes: mRead, Result: selfResult{}, Errors: selfErrs, Net: false, Note: "Read-only: runs appctl --version and PATH probes on the hosts."})
+	regHelp("self status", helpSpec{When: "After a rollout, or whenever an agent must know which hosts run which build.", Prereqs: []string{"ssh aliases that work non-interactively (BatchMode)"},
+		Examples: []helpEx{{Cmd: "appctl self status --hosts all"}, {Cmd: "appctl self status --hosts mac-studio -o json"}, {Cmd: "appctl self status --hosts deadhost", Note: "reported unreachable per host", Fail: true}}, See: []string{"self rollout", "guide fleet-rollout"}})
 	regHelp("self install", helpSpec{When: "A new appctl build must reach the fleet.", SideEffects: []string{"Installs a release directory and switches the symlink on each host."}, Undo: "appctl self rollback --host <host> --yes",
 		Examples: []helpEx{{Cmd: "appctl self install --hosts mac-studio"}, {Cmd: "appctl self install --hosts mac-studio --yes"}, {Cmd: "appctl self install --hosts nowhere --yes", Note: "fails HOST_UNREACHABLE", Fail: true}}, See: []string{"self rollout", "self rollback", "guide fleet-rollout"}})
 	regHelp("self rollback", helpSpec{When: "The new build misbehaves on a host.", SideEffects: []string{"Repoints the symlink."}, Undo: "Run it again to flip back.",
 		Examples: []helpEx{{Cmd: "appctl self rollback --host mac-studio"}, {Cmd: "appctl self rollback --host mac-studio --yes"}, {Cmd: "appctl self rollback --host fresh-host --yes", Note: "fails SELF_INSTALL_FAILED: nothing to roll back to", Fail: true}}, See: []string{"self install", "guide fleet-rollout"}})
 	regHelp("self rollout", helpSpec{When: "Updating several hosts in order.", SideEffects: []string{"As self install, per host."}, Undo: "appctl self rollback --hosts ... --yes",
-		Examples: []helpEx{{Cmd: "appctl self rollout --hosts all --dry-run"}, {Cmd: "appctl self rollout --hosts macbook-pro,mac-studio --yes"}, {Cmd: "appctl self rollout --hosts blackprime --yes", Note: "Windows hosts are reported unsupported: install by hand", Fail: true}}, See: []string{"guide fleet-rollout"}})
+		Examples: []helpEx{{Cmd: "appctl self rollout --hosts all --dry-run"}, {Cmd: "appctl self rollout --hosts macbook-pro,mac-studio --yes"}, {Cmd: "appctl self rollout --hosts blackprime --yes", Note: "Windows: appctl.exe goes to %USERPROFILE%\\.local\\bin; a missing Go toolchain or source checkout is named as the failing prerequisite", Fail: true}}, See: []string{"guide fleet-rollout"}})
 }
 
 func init() {

@@ -17,7 +17,7 @@ var rootCmd = newRootCmd()
 func newRootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:     "appctl",
-		Version: appctlVersion(),
+		Version: buildID(),
 		Short:   "Unified CLI for App Store Connect and Google Play Console",
 		Long: `appctl lets you query and manage your iOS and Android apps from a single tool.
 

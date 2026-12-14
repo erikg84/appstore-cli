@@ -79,12 +79,17 @@ var coverageMatrix = []covRow{
 	c("BOTH", "Fleet install with rollback", "appctl self install", "TestSelfAndRemote"),
 	c("BOTH", "Fleet rollback", "appctl self rollback", "TestSelfAndRemote"),
 	c("BOTH", "Fleet rollout over the ssh aliases", "appctl self rollout --hosts", "TestSelfAndRemote"),
+	c("BOTH", "Find Go and the source checkout on a minimal-PATH ssh host; show go build stderr", "appctl self install --src", "TestSelfPrerequisites"),
+	c("BOTH", "Verify plain appctl resolves to the new build on the login-shell PATH; report shadowing", "appctl self install", "TestSelfPathVerification"),
+	c("BOTH", "Put ~/.local/bin first in ~/.zshenv, ~/.profile, ~/.bash_profile (backups, idempotent)", "appctl self install --fix-path", "TestSelfPathVerification"),
+	c("BOTH", "Windows host install with previous-copy rollback (appctl.exe)", "appctl self rollback", "TestSelfWindows"),
+	c("BOTH", "Which hosts run which build, and which are behind main", "appctl self status --hosts", "TestSelfStatus"),
 	c("BOTH", "Long builds exceed tool timeouts: tracked background jobs, never pkill", "appctl jobs cancel", "TestJobs"),
 	c("BOTH", "Run a build/sign/release detached and collect it later", "appctl release run --detach", "TestJobs"),
 	c("BOTH", "Remote steps through a shipped script, never inline quoting", "appctl remote run --script-file", "TestSelfAndRemote"),
 	c("BOTH", "Missing helper tools reported with install commands; no gh dependency", "appctl project check", "TestProjectCheckFrictions"),
 	c("BOTH", "Self-documenting CLI: long help, topics, manual", "appctl docs --all", "TestHelpSystem"),
-	{"BOTH", "Windows hosts (blackprime) fleet install", "appctl self install", "TestSelfAndRemote", "partial", "Windows has no POSIX shell over ssh in this fleet: reported unsupported, installed by hand"},
+	{"BOTH", "Edit the Windows user PATH so appctl.exe wins over old cargo builds", "appctl self status --hosts", "TestSelfWindows", "partial", "appctl prints the exact PowerShell human_action but never edits the Windows PATH itself"},
 	{"IOS", "Reply to App Review in the Resolution Center", "appctl help limitations", "TestResolutionCenterIsDocumentedAsUnavailable", "partial", "not in the public App Store Connect API; documented, not codifiable"},
 	{"IOS", "Unlock the signing keychain", "appctl sign ios --check-host", "TestSignIOS", "partial", "only the owner can type the password; appctl detects, stops with the exact command and resumes"},
 }
@@ -139,6 +144,10 @@ var frictions = []friction{
 	{11, "BSD/zsh quoting, hung heredocs, quoting over ssh", "Remote steps are shipped as scripts on stdin (bash -s); appctl remote run does it for one-off steps", "appctl remote run --script-file", "TestSelfAndRemote"},
 	{12, "CI keychains/certs/profiles created by past automation polluted the account", "sign ios never creates certs or profiles; preflight refuses without an active Distribution cert and ACTIVE profile, and treats duplicate ACTIVE profiles as a blocker with signing profiles delete as next action", "appctl signing profiles delete", "TestSignIOS"},
 	{13, "Export worked only after the owner unlocked the keychain; export script hand-written", "sign ios generates the export; --check-host tests (without prompting) reachability, keychain and identity before a long archive; a locked keychain stops with the exact unlock command and resumes", "appctl sign ios --check-host", "TestSignIOS"},
+	{14, "self rollout failed on every host over ssh: no Go on the minimal PATH, no APPCTL_SRC, only 'exit status 1'", "self install locates Go itself (PATH, $GOROOT, /opt/homebrew/bin, /usr/local/go/bin, ~/go/bin), resolves the source from --src, $APPCTL_SRC, source_dir in $APPCTL_HOME/config.json, build metadata, the cwd and known paths, names the missing prerequisite and puts go build stderr in result.hosts[].detail", "appctl self install --src", "TestSelfPrerequisites"},
+	{15, "After install plain appctl still ran an old /usr/local/bin copy; bash login shells skipped ~/.profile", "self install checks bash -lc and zsh -c command -v appctl, reports shadowing with the exact fix (sudo steps as human_action), --fix-path edits ~/.zshenv, ~/.profile and ~/.bash_profile idempotently with backups", "appctl self install --fix-path", "TestSelfPathVerification"},
+	{16, "Windows hosts were reported 'unreachable: ssh exited with status 1'", "detectPlatform falls back to cmd /c ver; Windows gets appctl.exe in %USERPROFILE%\\.local\\bin with appctl.exe.previous; other OSes are unsupported_os with manual steps; real unreachability is still HOST_UNREACHABLE", "appctl self install", "TestSelfWindows"},
+	{17, "A rollout could not be verified in one call", "self status --hosts all prints installed build id (version + commit), path, login-shell resolution and which hosts are behind the current commit, with the rollout command", "appctl self status --hosts all", "TestSelfStatus"},
 }
 
 func frictionsMarkdown() string {
