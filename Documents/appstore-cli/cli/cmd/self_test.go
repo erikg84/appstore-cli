@@ -25,6 +25,8 @@ type fakeHost struct {
 	winVersion  string
 	noise       bool // prefix every ssh output with the OpenSSH post-quantum banner
 	winFail     string
+	winBlock    bool // Smart App Control blocks the new exe
+	sac         bool
 	winFiles    map[string]bool
 	scripts     map[string]string
 	cmds        []string
@@ -208,6 +210,11 @@ func (ff *fleetFake) winCmd(h *fakeHost, cmd string) (procResult, error) {
 			return procResult{Tail: "YES"}, nil
 		}
 		return procResult{}, nil
+	case strings.HasPrefix(cmd, "reg query") && strings.Contains(cmd, "VerifiedAndReputablePolicyState"):
+		if h.sac {
+			return procResult{Tail: "    VerifiedAndReputablePolicyState    REG_DWORD    0x1"}, nil
+		}
+		return procResult{Tail: "    VerifiedAndReputablePolicyState    REG_DWORD    0x0"}, nil
 	case strings.HasPrefix(cmd, "del "):
 		return procResult{}, nil
 	case strings.HasPrefix(cmd, "appctl-self-"):
@@ -215,8 +222,11 @@ func (ff *fleetFake) winCmd(h *fakeHost, cmd string) (procResult, error) {
 		switch {
 		case strings.Contains(body, "STEP_FAILED=move-new-copy"):
 			t := scriptVar(body, "T")
+			if h.winBlock {
+				return procResult{Tail: "STEP=target T=" + t + " HAD=1\nSTEP=keep-previous RC=0\nSTEP=move-new RC=0\nSTEP=verify-help RC=1 TRY=1\nSTEP_FAILED=blocked-by-policy\nVERIFY_OUT=C:\\x\\appctl.exe was blocked by your organization's Device Guard policy.\nVERIFY_OUT=Contact your support person for more info.\nSTEP=restore-previous RESTORED=yes"}, errors.New("exit status 5")
+			}
 			if h.winFail != "" {
-				return procResult{Tail: "STEP_FAILED=" + h.winFail}, errors.New("exit status 3")
+				return procResult{Tail: "STEP=verify-help RC=4 TRY=3\nSTEP_FAILED=" + h.winFail + "\nVERIFY_OUT=boom"}, errors.New("exit status 4")
 			}
 			if h.winFiles[t] {
 				h.winFiles[t+".previous"] = true
@@ -558,6 +568,57 @@ func TestSelfWindows(t *testing.T) {
 	d := mustJSON(env)
 	if code == 0 || !strings.Contains(d, "unreachable") || strings.Contains(d, "post-quantum") || strings.Contains(d, "store now") {
 		t.Fatalf("dead host: %d %s", code, d)
+	}
+}
+
+func TestSelfWindowsPolicyBlockAndDiagnostics(t *testing.T) {
+	newFixture(t)
+	ff, src := useFleet(t, map[string]*fakeHost{
+		"sac":   {kind: "windows", sac: true, winBlock: true, winVersion: "appctl version dev commit 3333333333333333333333333333333333333333", winWhere: `C:\Users\u\.cargo\bin\appctl.exe`, winFiles: map[string]bool{`C:\Users\u\.cargo\bin\appctl.exe`: true}},
+		"flaky": {kind: "windows", winFail: "verify-help", winWhere: `C:\Users\u\.cargo\bin\appctl.exe`, winFiles: map[string]bool{`C:\Users\u\.cargo\bin\appctl.exe`: true}},
+	})
+	dist := t.TempDir()
+	// the plan already warns about Smart App Control and lists the human options
+	env, code := runJSON(t, "self", "install", "--hosts", "sac", "--src", src, "--out", dist)
+	h := hostByAlias(resultOf(t, env))["sac"]
+	if code != 0 || !strings.Contains(mustJSON(h["warnings"]), "Smart App Control") || !strings.Contains(mustJSON(h["human_actions"]), "Authenticode") {
+		t.Fatalf("plan: %d %v", code, mustJSON(h))
+	}
+	if !strings.Contains(mustJSON(env["warnings"]), "SELF_WINDOWS_APP_CONTROL") {
+		t.Fatalf("warning code: %v", env["warnings"])
+	}
+	// status: behind but blocked, and not offered as a rollout target
+	env, code = runJSON(t, "self", "status", "--hosts", "sac", "--src", src)
+	r := resultOf(t, env)
+	if code != 0 || mustJSON(r["blocked_hosts"]) != `["sac"]` || r["behind_hosts"] != nil || r["next"] != nil || !strings.Contains(mustJSON(env["warnings"]), "SELF_HOSTS_BLOCKED") {
+		t.Fatalf("status of a blocked host: %d %v", code, mustJSON(r))
+	}
+	// the install is rolled back and the detail carries the trace and the block message
+	env, code = runJSON(t, "self", "install", "--hosts", "sac,flaky", "--src", src, "--out", dist, "--yes")
+	hs := hostByAlias(resultOf(t, env))
+	d := hs["sac"]["detail"].(string)
+	if code == 0 || hs["sac"]["status"] != "failed" || !strings.Contains(d, "Device Guard") || !strings.Contains(d, "verify-help RC=1") || !strings.Contains(d, "rolled back") {
+		t.Fatalf("blocked: %d %q", code, d)
+	}
+	if n := strings.Count(mustJSON(hs["sac"]["human_actions"]), "Smart App Control settings"); n != 1 {
+		t.Fatalf("human actions must not repeat: %d", n)
+	}
+	if !strings.Contains(mustJSON(hs["sac"]["human_actions"]), "Smart App Control settings") || !strings.Contains(mustJSON(hs["sac"]["human_actions"]), "stays in place") {
+		t.Fatalf("human actions: %v", hs["sac"]["human_actions"])
+	}
+	fd := hs["flaky"]["detail"].(string)
+	if !strings.Contains(fd, "boom") || !strings.Contains(fd, "TRY=3") || !strings.Contains(fd, "verify-help") {
+		t.Fatalf("a plain verify failure must carry trace and output: %q", fd)
+	}
+	// the script logs every ERRORLEVEL, keeps the verify output, retries, and never discards it
+	body := ff.hosts["sac"].scripts["appctl-self-install.cmd"]
+	for _, want := range []string{"STEP=keep-previous RC=", "STEP=move-new RC=", "STEP=verify-help RC=%RC% TRY=%TRY%", "LSS 3", `> "%OUT%" 2>&1`, "VERIFY_OUT=", "Device Guard", "blocked-by-policy"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("install script lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "--help >nul") {
+		t.Error("verify output must not be discarded")
 	}
 }
 

@@ -51,12 +51,13 @@ type selfBuild struct {
 }
 
 type selfResult struct {
-	Version     string           `json:"version"`
-	Current     *selfBuild       `json:"current,omitempty"`
-	Hosts       []selfHostResult `json:"hosts"`
-	Applied     bool             `json:"applied"`
-	BehindHosts []string         `json:"behind_hosts,omitempty"`
-	Next        string           `json:"next,omitempty"`
+	Version      string           `json:"version"`
+	Current      *selfBuild       `json:"current,omitempty"`
+	Hosts        []selfHostResult `json:"hosts"`
+	Applied      bool             `json:"applied"`
+	BehindHosts  []string         `json:"behind_hosts,omitempty"`
+	BlockedHosts []string         `json:"blocked_hosts,omitempty"` // behind, but the host blocks unsigned builds (Smart App Control)
+	Next         string           `json:"next,omitempty"`
 }
 
 const selfRoot = "$HOME/.local/share/appctl"
@@ -531,34 +532,66 @@ func winScriptRun(ctx context.Context, host, name, body string) (procResult, err
 	return r, rerr
 }
 
+// winInstallScript logs STEP=<name> RC=<errorlevel> after every command, keeps the verify output instead of
+// discarding it (a policy block message is the whole diagnosis), retries a transient lock, and restores
+// the previous copy on any failure. Exit codes: 2 keep-previous, 3 move-new, 4 verify, 5 blocked by policy.
 func winInstallScript(target string) string {
 	return `@echo off
 setlocal
 set "NEW=%USERPROFILE%\` + winNewName + `"
 set "T=` + target + `"
+set "OUT=%TEMP%\appctl-verify.txt"
 for %%I in ("%T%") do set "D=%%~dpI"
 if not exist "%D%" mkdir "%D%"
 if exist "%T%.previous" del /f /q "%T%.previous"
-if exist "%T%" (
-  move /y "%T%" "%T%.previous" >nul
-  if errorlevel 1 (
-    echo STEP_FAILED=keep-previous-copy
-    exit /b 2
-  )
+set "HAD=0"
+if exist "%T%" set "HAD=1"
+echo STEP=target T=%T% HAD=%HAD%
+if "%HAD%"=="0" goto place
+move /y "%T%" "%T%.previous" >nul
+set "RC=%errorlevel%"
+echo STEP=keep-previous RC=%RC%
+if not "%RC%"=="0" (
+  echo STEP_FAILED=keep-previous-copy
+  exit /b 2
 )
+:place
 move /y "%NEW%" "%T%" >nul
-if errorlevel 1 (
+set "RC=%errorlevel%"
+echo STEP=move-new RC=%RC%
+if not "%RC%"=="0" (
   echo STEP_FAILED=move-new-copy
-  if exist "%T%.previous" move /y "%T%.previous" "%T%" >nul
-  exit /b 3
+  goto restore3
 )
-"%T%" --help >nul 2>&1
-if errorlevel 1 (
-  echo STEP_FAILED=verify-help
-  del /f /q "%T%"
-  if exist "%T%.previous" move /y "%T%.previous" "%T%" >nul
-  exit /b 4
+set "TRY=0"
+:verify
+set /a TRY+=1
+"%T%" --help > "%OUT%" 2>&1
+set "RC=%errorlevel%"
+echo STEP=verify-help RC=%RC% TRY=%TRY%
+if "%RC%"=="0" goto verified
+findstr /i /c:"blocked by" /c:"Device Guard" /c:"Application Control" /c:"Smart App Control" /c:"administrator has blocked" "%OUT%" >nul
+if not errorlevel 1 goto blocked
+if %TRY% LSS 3 (
+  ping -n 3 127.0.0.1 >nul
+  goto verify
 )
+echo STEP_FAILED=verify-help
+set "EXIT=4"
+goto failed
+:blocked
+echo STEP_FAILED=blocked-by-policy
+set "EXIT=5"
+:failed
+for /f "usebackq delims=" %%l in ("%OUT%") do echo VERIFY_OUT=%%l
+del /f /q "%T%" >nul 2>&1
+if exist "%T%.previous" move /y "%T%.previous" "%T%" >nul
+if exist "%T%" echo STEP=restore-previous RESTORED=yes
+exit /b %EXIT%
+:restore3
+if exist "%T%.previous" move /y "%T%.previous" "%T%" >nul
+exit /b 3
+:verified
 for /f "delims=" %%v in ('"%T%" --version 2^>^&1') do echo VERSION=%%v
 echo INSTALLED=%T%
 exit /b 0
@@ -633,6 +666,47 @@ func winPathCheck(ctx context.Context, host, target string, res *selfHostResult)
 	res.HumanActions = append(res.HumanActions, fmt.Sprintf(`on %s, in PowerShell: [Environment]::SetEnvironmentVariable('Path', "%s;" + [Environment]::GetEnvironmentVariable('Path','User'), 'User') (then open a new session), or delete the older copy. appctl does not edit the Windows PATH itself`, host, filepath.Dir(strings.ReplaceAll(target, `\`, "/"))))
 }
 
+// winSAC reads the Smart App Control / App Control state without admin rights.
+// "enforced" means unsigned binaries without cloud reputation (every self-built appctl.exe) are blocked.
+func winSAC(ctx context.Context, host string) string {
+	r, err := hostExec(ctx, host, `reg query HKLM\SYSTEM\CurrentControlSet\Control\CI\Policy /v VerifiedAndReputablePolicyState`)
+	if err != nil {
+		return ""
+	}
+	switch {
+	case strings.Contains(r.Tail, "0x1"):
+		return "enforced"
+	case strings.Contains(r.Tail, "0x2"):
+		return "evaluation"
+	}
+	return "off"
+}
+
+func sacWarning(host string) string {
+	return fmt.Sprintf("Smart App Control is enforcing on %s: an unsigned appctl.exe built here is blocked (\"blocked by your organization's Device Guard policy\") unless it is Authenticode-signed by a trusted CA or already has cloud reputation; an install will be rolled back", host)
+}
+
+func sacHumanActions(host string) []string {
+	return []string{
+		"on " + host + ": sign appctl.exe with a certificate that chains to a Microsoft-trusted CA (Authenticode, e.g. Azure Trusted Signing or an EV/OV code-signing cert), then re-run appctl self install; appctl cannot sign",
+		"or, as the owner's decision on " + host + ": Windows Security > App & browser control > Smart App Control settings > Off (turning it off cannot be undone without resetting Windows; appctl never changes it)",
+		"until then the existing appctl.exe on " + host + " stays in place (the failed install restored it)",
+	}
+}
+
+// stepLines returns the STEP=... trace lines and the verify output of a script run.
+func winTrace(tail string) (steps, out []string) {
+	for _, l := range winLines(tail) {
+		switch {
+		case strings.HasPrefix(l, "STEP="):
+			steps = append(steps, strings.TrimPrefix(l, "STEP="))
+		case strings.HasPrefix(l, "VERIFY_OUT="):
+			out = append(out, strings.TrimPrefix(l, "VERIFY_OUT="))
+		}
+	}
+	return
+}
+
 func winInstall(ctx context.Context, host, bin string, t winTarget, res *selfHostResult) bool {
 	if err := hostCopy(ctx, host, bin, winNewName); err != nil {
 		res.Status, res.Detail = "failed", "scp: "+oneLine(err.Error(), 400)
@@ -641,9 +715,24 @@ func winInstall(ctx context.Context, host, bin string, t winTarget, res *selfHos
 	r, err := winScriptRun(ctx, host, "appctl-self-install.cmd", winInstallScript(t.Target))
 	kv := parseKV(r.Tail)
 	res.Path = t.Target
+	steps, out := winTrace(r.Tail)
 	if err != nil || kv["STEP_FAILED"] != "" {
 		res.Status = "failed"
-		res.Detail = fmt.Sprintf("windows install step %q failed (is appctl.exe running? close it and retry; the previous copy was restored): %s %v", kv["STEP_FAILED"], oneLine(r.Tail, 300), err)
+		why := kv["STEP_FAILED"]
+		blocked := why == "blocked-by-policy" || strings.Contains(strings.ToLower(strings.Join(out, " ")), "device guard")
+		switch {
+		case blocked:
+			res.Detail = fmt.Sprintf("the new appctl.exe is blocked from running by Windows code-integrity policy (Smart App Control / Device Guard) and was rolled back. Script trace: %s. Output: %s",
+				strings.Join(steps, "; "), oneLine(strings.Join(out, " "), 400))
+			for _, a := range sacHumanActions(host) {
+				if !hasStr(res.HumanActions, a) {
+					res.HumanActions = append(res.HumanActions, a)
+				}
+			}
+		default:
+			res.Detail = fmt.Sprintf("windows install step %q failed (the previous copy was restored; if appctl.exe is running, close it). Script trace: %s. Verify output: %s. ssh: %v",
+				why, strings.Join(steps, "; "), oneLine(strings.Join(out, " "), 400), err)
+		}
 		return false
 	}
 	res.Version = kv["VERSION"]
@@ -714,6 +803,10 @@ func installOne(ctx context.Context, host string, o installOpts) selfHostResult 
 		}
 		res.Steps = winSteps(wt, version, goarch)
 		res.Path = wt.Target
+		if winSAC(ctx, host) == "enforced" {
+			res.Warnings = append(res.Warnings, sacWarning(host))
+			res.HumanActions = append(res.HumanActions, sacHumanActions(host)...)
+		}
 	} else {
 		res.Steps = []string{
 			fmt.Sprintf("go build %s/%s (version %s, commit %s)", goos, goarch, version, shortSHA(o.build.Commit)),
@@ -801,6 +894,13 @@ func asUnsupported(err error, out *unsupportedOSError) bool {
 	return false
 }
 
+func warnCodeFor(w string) string {
+	if strings.Contains(w, "Smart App Control") {
+		return "SELF_WINDOWS_APP_CONTROL"
+	}
+	return "SELF_PATH_SHADOWED"
+}
+
 func shortSHA(s string) string {
 	if len(s) > 12 {
 		return s[:12]
@@ -882,6 +982,9 @@ func statusOne(ctx context.Context, host string, cur selfBuild) selfHostResult {
 		}
 		res.Version = ver
 		winPathCheck(ctx, host, t.Target, &res)
+		if winSAC(ctx, host) == "enforced" {
+			res.Warnings = append(res.Warnings, sacWarning(host))
+		}
 	} else {
 		r, rerr := hostRun(ctx, host, verifyScript)
 		if rerr != nil {
@@ -980,7 +1083,7 @@ func runSelf(kind string, hosts []string, src, version, outDir string, fixPath, 
 			recordSourceDir(opts.src)
 		}
 		for _, w := range hr.Warnings {
-			warn("SELF_PATH_SHADOWED", w)
+			warn(warnCodeFor(w), w)
 		}
 		if apply {
 			journalPhase("self "+kind, "", "", envelope.ModeApplied, errIf(hr.Status == "failed", hr.Detail), "host "+h, hr.Status)
@@ -1013,12 +1116,22 @@ func runSelfStatus(hosts []string, src, version string) error {
 	for _, h := range hosts {
 		hr := statusOne(ctx, h, b)
 		for _, w := range hr.Warnings {
-			warn("SELF_PATH_SHADOWED", w)
+			warn(warnCodeFor(w), w)
+		}
+		if hr.Behind && strings.Contains(strings.Join(hr.Warnings, " "), "Smart App Control") {
+			res.BlockedHosts = append(res.BlockedHosts, h)
+			hr.Detail += "; cannot be updated until Windows code-integrity policy allows the build (see human_actions)"
+			hr.HumanActions = append(hr.HumanActions, sacHumanActions(h)...)
+			res.Hosts = append(res.Hosts, hr)
+			continue
 		}
 		if hr.Behind {
 			res.BehindHosts = append(res.BehindHosts, h)
 		}
 		res.Hosts = append(res.Hosts, hr)
+	}
+	if len(res.BlockedHosts) > 0 {
+		warn("SELF_HOSTS_BLOCKED", fmt.Sprintf("%d host(s) behind but blocked by Smart App Control: %s (human action needed; rollout would be rolled back)", len(res.BlockedHosts), strings.Join(res.BlockedHosts, ",")))
 	}
 	if len(res.BehindHosts) > 0 {
 		res.Next = "appctl self rollout --hosts " + strings.Join(res.BehindHosts, ",") + " --yes"
@@ -1112,7 +1225,7 @@ const selfInstallLong = `For each host: detect the platform over ssh (uname -sm;
 
 PREREQUISITES it locates itself and names when missing: the Go toolchain (PATH, $GOROOT/bin, /opt/homebrew/bin, /usr/local/go/bin, ~/go/bin, ~/sdk/go*/bin) and the source checkout (--src, $APPCTL_SRC, source_dir in $APPCTL_HOME/config.json, the binary's own build metadata, its checkout, the cwd, known default paths). The first successful install records source_dir. A failed go build puts its stderr in result.hosts[].detail.
 
-WINDOWS (blackprime, blackpicollo): detected with the default shell's plain "ver" / "echo %OS%" (never "cmd /c ...": sshd already wraps the command and the extra layer leaves a stray quote). All steps that need quoting run as a generated .cmd script that is scp'd to the profile directory and executed (CRLF, exit status decides). The new appctl.exe is scp'd, then the script keeps the current copy as appctl.exe.previous (rename, so a running exe is fine), moves the new one in and verifies "appctl.exe --help", restoring the old copy on failure. Target: the copy "where appctl" already finds when it lives under %USERPROFILE% (e.g. %USERPROFILE%\.cargo\bin\appctl.exe), replaced in place; otherwise %USERPROFILE%\.local\bin\appctl.exe, and the shadowing copy or the missing PATH entry is reported with a PowerShell human_action (appctl never edits the Windows PATH). Other operating systems are reported unsupported_os with manual steps. OpenSSH banner noise on stderr (post-quantum warning, "Failed to create stream fd") never counts as a failure and is stripped from details. The local machine is handled without ssh. Without --yes only the plan is printed.`
+WINDOWS (blackprime, blackpicollo): detected with the default shell's plain "ver" / "echo %OS%" (never "cmd /c ...": sshd already wraps the command and the extra layer leaves a stray quote). All steps that need quoting run as a generated .cmd script that is scp'd to the profile directory and executed (CRLF, exit status decides). The new appctl.exe is scp'd, then the script keeps the current copy as appctl.exe.previous (rename, so a running exe is fine), moves the new one in and verifies "appctl.exe --help", restoring the old copy on failure. Target: the copy "where appctl" already finds when it lives under %USERPROFILE% (e.g. %USERPROFILE%\.cargo\bin\appctl.exe), replaced in place; otherwise %USERPROFILE%\.local\bin\appctl.exe, and the shadowing copy or the missing PATH entry is reported with a PowerShell human_action (appctl never edits the Windows PATH). The install script logs STEP=<name> RC=<errorlevel> per step, keeps the verify output, retries transient locks and restores the previous copy on any failure; result.hosts[].detail carries that trace. Windows Smart App Control / Device Guard blocks unsigned executables without cloud reputation ("blocked by your organization's Device Guard policy"): the plan and status read its state (reg query HKLM\SYSTEM\CurrentControlSet\Control\CI\Policy VerifiedAndReputablePolicyState), warn up front, and a blocked install is rolled back with human_actions (sign appctl.exe with a certificate from a Microsoft-trusted CA, or the owner turns Smart App Control off, which cannot be undone without a Windows reset). appctl never changes that policy. Other operating systems are reported unsupported_os with manual steps. OpenSSH banner noise on stderr (post-quantum warning, "Failed to create stream fd") never counts as a failure and is stripped from details. The local machine is handled without ssh. Without --yes only the plan is printed.`
 
 const selfInstallExamples = `  appctl self install --hosts mac-studio --yes
   appctl self install --hosts all --fix-path

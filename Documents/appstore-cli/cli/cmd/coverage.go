@@ -83,6 +83,7 @@ var coverageMatrix = []covRow{
 	c("BOTH", "Verify plain appctl resolves to the new build on the login-shell PATH; report shadowing", "appctl self install", "TestSelfPathVerification"),
 	c("BOTH", "Put ~/.local/bin first in ~/.zshenv, ~/.profile, ~/.bash_profile (backups, idempotent)", "appctl self install --fix-path", "TestSelfPathVerification"),
 	c("BOTH", "Windows host install replacing the copy PATH finds (or .local\\bin), previous-copy rollback, via a shipped .cmd script", "appctl self rollback", "TestSelfWindows"),
+	c("BOTH", "Windows code-integrity (Smart App Control) block detected, diagnosed and rolled back with a step trace", "appctl self install", "TestSelfWindowsPolicyBlockAndDiagnostics"),
 	c("BOTH", "ssh banner noise (post-quantum warning, stream fd) never fails or pollutes a result", "appctl self status --hosts", "TestCleanSSHNoiseAndExitStatus"),
 	c("BOTH", "Which hosts run which build, and which are behind main", "appctl self status --hosts", "TestSelfStatus"),
 	c("BOTH", "Long builds exceed tool timeouts: tracked background jobs, never pkill", "appctl jobs cancel", "TestJobs"),
@@ -150,6 +151,7 @@ var frictions = []friction{
 	{16, "Windows hosts were reported 'unreachable: ssh exited with status 1'", "detectPlatform falls back to cmd /c ver; Windows gets appctl.exe in %USERPROFILE%\\.local\\bin with appctl.exe.previous; other OSes are unsupported_os with manual steps; real unreachability is still HOST_UNREACHABLE", "appctl self install", "TestSelfWindows"},
 	{17, "A rollout could not be verified in one call", "self status --hosts all prints installed build id (version + commit), path, login-shell resolution and which hosts are behind the current commit, with the rollout command", "appctl self status --hosts all", "TestSelfStatus"},
 	{18, "Windows hosts reported unreachable: 'cmd /c ver' left a stray quote ('ver\"' is not recognized); ssh printed a post-quantum banner with exit 0", "Windows is detected with the plain default-shell commands (ver, echo %OS%), never a cmd /c wrapper; quoting-heavy steps are generated .cmd scripts that are scp'd and run; exit status decides failure and known ssh banner lines are stripped from details; install replaces the copy `where appctl` finds under the profile, else %USERPROFILE%\\.local\\bin with a human_action for the shadowing copy", "appctl self status --hosts", "TestSelfWindows"},
+	{19, "Windows install on blackpicollo failed with only 'verify-help ... status 4': the new exe was blocked by Smart App Control and the verify output was thrown away", "the install script logs STEP=<name> RC=<errorlevel> for every step, keeps the verify output, retries transient locks, restores the previous copy and reports a policy block as such; plan and status read the Smart App Control state (reg query, no admin needed), warn before any install and list the human options (sign with a trusted CA, or the owner turns Smart App Control off); blocked hosts are listed in result.blocked_hosts, not offered as rollout targets", "appctl self install", "TestSelfWindowsPolicyBlockAndDiagnostics"},
 }
 
 func frictionsMarkdown() string {
