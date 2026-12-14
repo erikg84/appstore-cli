@@ -74,6 +74,7 @@ Using appctl as an AI agent:
 		newVitalsCmd(),
 		newListingCmd(),
 		newPolicyCmd(),
+		newAdMobCmd(),
 		newDiagCmd(),
 		newDiagnoseCmd(),
 		newHistoryCmd(),

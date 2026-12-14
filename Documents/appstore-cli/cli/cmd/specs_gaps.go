@@ -37,4 +37,18 @@ func init() {
 		See:      []string{"reports apple analytics", "help human-steps"}})
 	regHelp("reports apple", helpSpec{Long: "Apple Analytics Reports API: read the reports Apple produces for an app, and the one-time setup that makes Apple start producing them.",
 		Examples: []helpEx{{Cmd: "appctl reports apple analytics cabinet-doors"}, {Cmd: "appctl reports apple analytics-setup cabinet-doors"}, {Cmd: "appctl reports apple analytics nosuchapp", Fail: true, Note: "fails UNKNOWN_APP"}}})
+	regHelp("admob login", helpSpec{When: "Once, to let appctl read AdMob (the API accepts no service account).",
+		Examples: []helpEx{{Cmd: "appctl admob login"}, {Cmd: "appctl admob login --no-wait"}, {Cmd: "appctl admob login --code 'http://127.0.0.1:41233/?code=...'"}, {Cmd: "appctl admob login", Note: "without ADMOB_CLIENT_FILE ends HUMAN_ACTION_REQUIRED with the Cloud console steps", Fail: true}},
+		See:      []string{"admob apps", "help human-steps"}})
+	regHelp("admob apps", helpSpec{When: "Which AdMob apps exist and which registry alias each belongs to.",
+		Examples: []helpEx{{Cmd: "appctl admob apps"}, {Cmd: "appctl admob apps -o json"}, {Cmd: "appctl admob apps", Note: "before login: HUMAN_ACTION_REQUIRED with the login step", Fail: true}},
+		See:      []string{"admob login", "admob report"}})
+	regHelp("admob report", helpSpec{When: "Ad revenue of an app over a period.",
+		Examples: []helpEx{{Cmd: "appctl admob report --period 30d"}, {Cmd: "appctl admob report --app cabinet-doors --period 7d --daily -o json"}, {Cmd: "appctl admob report --app nosuchapp", Note: "fails UNKNOWN_APP", Fail: true}},
+		See:      []string{"admob mediation", "admob apps", "firebase revenue"}})
+	regHelp("admob mediation", helpSpec{When: "Which ad sources earn what (eCPM per source).",
+		Examples: []helpEx{{Cmd: "appctl admob mediation --period 30d"}, {Cmd: "appctl admob mediation --app cabinet-doors -o json"}, {Cmd: "appctl admob mediation --period 0d", Note: "fails USAGE_ERROR: a period is a number of days", Fail: true}},
+		See:      []string{"admob report", "admob apps"}})
+	regHelp("admob", helpSpec{Long: "Read-only AdMob data via an OAuth user grant (the AdMob API accepts no service account). Run appctl admob login once.",
+		Examples: []helpEx{{Cmd: "appctl admob login"}, {Cmd: "appctl admob report --period 30d"}, {Cmd: "appctl admob apps", Fail: true, Note: "before login: HUMAN_ACTION_REQUIRED"}}})
 }

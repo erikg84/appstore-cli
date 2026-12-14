@@ -225,6 +225,9 @@ appctl stops (exit 5, error HUMAN_ACTION_REQUIRED, result.blocked and error.next
                             set ASC_ANALYTICS_KEY_FILE/_KEY_ID/_ISSUER_ID. Without it reports apple analytics ends HUMAN_ACTION_REQUIRED.
   APPLE ANALYTICS REQUEST   once per app, after the owner approves: appctl reports apple analytics-setup <app> --yes (idempotent, never a duplicate);
                             Apple produces the first reports up to 48 hours later. Reading never creates a request.
+  ADMOB LOGIN               AdMob accepts no service account. Once: create a Desktop-app OAuth client (Google Cloud console > enable AdMob API >
+                            Credentials), set ADMOB_CLIENT_FILE; then appctl admob login prints a URL the AdMob account owner opens and approves
+                            (read-only). appctl never automates the consent. Until then appctl admob * ends HUMAN_ACTION_REQUIRED.
   PLAY VITALS (403)         same screen, tick "View app quality information (read-only)"; until then appctl vitals --store android fails
                             with HUMAN_ACTION_REQUIRED.
 Then continue: appctl release resume <run-id> --yes (or the command named in result.blocked.resume_command).
@@ -424,6 +427,319 @@ By error code:
 ```
 
 ## Commands
+
+### appctl admob
+
+```text
+appctl admob - AdMob revenue and apps (read-only, OAuth user grant)
+
+Read-only AdMob data. The AdMob API v1 does not accept service accounts, so it needs an OAuth user grant with the admob.readonly scope:
+appctl admob login runs the installed-app flow (the owner approves in a browser; appctl never automates consent) and stores only a refresh token in the file named by ADMOB_TOKEN_FILE.
+
+USAGE
+  appctl admob
+
+SUBCOMMANDS
+  apps               List the AdMob apps and the registry alias each maps to (by store id)
+  login              Owner authorization for read-only AdMob access (prints a URL, waits for the redirect)
+  mediation          Mediation report: earnings and eCPM per ad source and app
+  report             Network report: earnings, impressions, clicks per app (and per day with --daily)
+
+SEE ALSO
+  appctl capabilities --command "admob"
+  appctl help troubleshooting-index
+```
+
+### appctl admob apps
+
+```text
+appctl admob apps - List the AdMob apps and the registry alias each maps to (by store id)
+
+Lists the apps of the AdMob account and maps each to a registry alias by its linked store id (Play package or App Store id). Apps that are
+not linked to a store listing, or whose store id is not in the registry, have no alias. Read-only. Needs appctl admob login first.
+
+WHEN TO USE
+  Which AdMob apps exist and which registry alias each belongs to.
+
+USAGE
+  appctl admob apps [flags]
+
+FLAGS
+  --account                      string    AdMob publisher id (default: the first account)
+
+EXIT CODES
+  0  ok           The command succeeded (verdict pass, or warn with only informational warnings).
+  1  failure      Generic or unclassified failure; read error.code and error.message.
+  2  usage        Bad flags, arguments or unsupported flag combination. Nothing was sent to a store.
+  3  not_found    Unknown app alias, missing App Store Connect id / Play package, or the target version/track does not exist.
+  4  auth         Credentials are missing, invalid, expired, or lack the role/permission.
+  5  precondition A state guard refused the action: version/build/track in the wrong state, missing metadata, signing problem...
+  6  upstream     Transient store/network problem (5xx, rate limit, timeout). Safe to retry with backoff.
+
+JSON OUTPUT (-o json: one envelope on stdout; command data is `result`)
+  result.account: string
+  result.apps: [object]
+
+EXAMPLES
+  appctl admob apps
+  appctl admob apps -o json
+  appctl admob apps --account pub-0000000000000000
+  appctl admob apps
+  appctl admob apps -o json
+  appctl admob apps
+      # before login: HUMAN_ACTION_REQUIRED with the login step  [FAILURE SCENARIO]
+
+COMMON ERRORS
+  HUMAN_ACTION_REQUIRED                exit 5  The run is paused: only the human owner can do the next step.
+      fix: Do exactly the step in error.next_actions (a human, in the named session/host).
+  USAGE_ERROR                          exit 2  Bad flags, arguments or command.
+      fix: Correct the command line using `appctl capabilities --command "<command>"`.
+  (every code: appctl errors; guide: appctl help troubleshooting-index)
+
+SIDE EFFECTS
+  - None: read-only.
+
+UNDO
+  Nothing to undo.
+
+NOTES
+  Read-only; needs appctl admob login.
+
+SEE ALSO
+  admob login
+  admob report
+  appctl capabilities --command "admob apps"
+  appctl help troubleshooting-index
+```
+
+### appctl admob login
+
+```text
+appctl admob login - Owner authorization for read-only AdMob access (prints a URL, waits for the redirect)
+
+Runs the OAuth installed-app flow (loopback redirect, PKCE) for the admob.readonly scope. appctl NEVER automates the consent: it prints the
+authorization URL on stderr and the owner opens it in a browser signed in as the AdMob account owner.
+
+Two ways to finish:
+  1. The browser runs on the same machine: appctl waits (--timeout, default 10m) for the redirect to 127.0.0.1 and stores the token.
+  2. The browser is elsewhere: after approving, the browser ends on a 127.0.0.1 address that does not load. Copy that whole address (or just its
+     code= value) and run  appctl admob login --code '<address or code>'  on the host that started the login.
+
+Needs the OAuth client first (ADMOB_CLIENT_FILE = the Desktop-app client JSON, or ADMOB_CLIENT_ID and ADMOB_CLIENT_SECRET); without it the command
+ends HUMAN_ACTION_REQUIRED with the Cloud console steps. Only a refresh token is stored (mode 600, ADMOB_TOKEN_FILE, default
+~/.config/appctl/keys/admob-token.json); it is never printed. --no-wait prints the URL and returns.
+
+WHEN TO USE
+  Once, to let appctl read AdMob (the API accepts no service account).
+
+USAGE
+  appctl admob login [flags]
+
+FLAGS
+  --code                         string    Finish a login started earlier: the code or the whole 127.0.0.1 address the browser ended on
+  --no-wait                      bool      Print the URL and return without waiting
+  --port                         int       Loopback port to listen on (default: any free port)
+  --timeout                      duration  How long to wait for the redirect (default 10m0s)
+
+EXIT CODES
+  0  ok           The command succeeded (verdict pass, or warn with only informational warnings).
+  1  failure      Generic or unclassified failure; read error.code and error.message.
+  2  usage        Bad flags, arguments or unsupported flag combination. Nothing was sent to a store.
+  3  not_found    Unknown app alias, missing App Store Connect id / Play package, or the target version/track does not exist.
+  4  auth         Credentials are missing, invalid, expired, or lack the role/permission.
+  5  precondition A state guard refused the action: version/build/track in the wrong state, missing metadata, signing problem...
+  6  upstream     Transient store/network problem (5xx, rate limit, timeout). Safe to retry with backoff.
+
+JSON OUTPUT (-o json: one envelope on stdout; command data is `result`)
+  result.state: string
+  result.authorization_url: string (optional)
+  result.redirect_uri: string (optional)
+  result.token_file: string
+  result.scope: string
+  result.next: string (optional)
+
+EXAMPLES
+  appctl admob login
+  appctl admob login --no-wait
+  appctl admob login --code 'http://127.0.0.1:41233/?state=...&code=...'
+  appctl admob login
+  appctl admob login --no-wait
+  appctl admob login --code 'http://127.0.0.1:41233/?code=...'
+  appctl admob login
+      # without ADMOB_CLIENT_FILE ends HUMAN_ACTION_REQUIRED with the Cloud console steps  [FAILURE SCENARIO]
+
+COMMON ERRORS
+  HUMAN_ACTION_REQUIRED                exit 5  The run is paused: only the human owner can do the next step.
+      fix: Do exactly the step in error.next_actions (a human, in the named session/host).
+  USAGE_ERROR                          exit 2  Bad flags, arguments or command.
+      fix: Correct the command line using `appctl capabilities --command "<command>"`.
+  (every code: appctl errors; guide: appctl help troubleshooting-index)
+
+SIDE EFFECTS
+  - None: read-only.
+
+UNDO
+  Nothing to undo.
+
+NOTES
+  Local credential write only (the refresh token file); no store data changes. appctl never automates the consent: the owner opens the printed URL.
+
+SEE ALSO
+  admob apps
+  help human-steps
+  appctl capabilities --command "admob login"
+  appctl help troubleshooting-index
+```
+
+### appctl admob mediation
+
+```text
+appctl admob mediation - Mediation report: earnings and eCPM per ad source and app
+
+Mediation report: earnings and eCPM per ad source and app.
+
+Runs the AdMob mediation report for the last --period days ending yesterday (account time zone), read-only. --app limits the rows to one registry
+alias (AdMob apps are matched to aliases by their linked store id); without it every app is returned with its alias where known. Money is in
+the account currency (report.currency_code). Needs appctl admob login first; until then the command ends HUMAN_ACTION_REQUIRED with the step.
+
+WHEN TO USE
+  Which ad sources earn what (eCPM per source).
+
+USAGE
+  appctl admob mediation [flags]
+
+FLAGS
+  --account                      string    AdMob publisher id (default: the first account)
+  --app                          string    Registry alias (default: every app)
+  --period                       string    Window ending yesterday, e.g. 7d, 30d, 90d (default 30d)
+
+EXIT CODES
+  0  ok           The command succeeded (verdict pass, or warn with only informational warnings).
+  1  failure      Generic or unclassified failure; read error.code and error.message.
+  2  usage        Bad flags, arguments or unsupported flag combination. Nothing was sent to a store.
+  3  not_found    Unknown app alias, missing App Store Connect id / Play package, or the target version/track does not exist.
+  4  auth         Credentials are missing, invalid, expired, or lack the role/permission.
+  5  precondition A state guard refused the action: version/build/track in the wrong state, missing metadata, signing problem...
+  6  upstream     Transient store/network problem (5xx, rate limit, timeout). Safe to retry with backoff.
+
+JSON OUTPUT (-o json: one envelope on stdout; command data is `result`)
+  result.account: string
+  result.kind: string
+  result.period: string
+  result.app: string (optional)
+  result.report: object
+  result.totals: map
+  result.rows: [object]
+
+EXAMPLES
+  appctl admob mediation --period 30d
+  appctl admob mediation --app cabinet-doors --period 7d -o json
+  appctl admob mediation --app nosuchapp
+  appctl admob mediation --period 30d
+  appctl admob mediation --app cabinet-doors -o json
+  appctl admob mediation --period 0d
+      # fails USAGE_ERROR: a period is a number of days  [FAILURE SCENARIO]
+
+COMMON ERRORS
+  HUMAN_ACTION_REQUIRED                exit 5  The run is paused: only the human owner can do the next step.
+      fix: Do exactly the step in error.next_actions (a human, in the named session/host).
+  UNKNOWN_APP                          exit 3  The app alias, Play package or App Store Connect id is not configured.
+      fix: Use an alias from `appctl apps` (or a Play package / ASC id of a configured app).
+  USAGE_ERROR                          exit 2  Bad flags, arguments or command.
+      fix: Correct the command line using `appctl capabilities --command "<command>"`.
+  (every code: appctl errors; guide: appctl help troubleshooting-index)
+
+SIDE EFFECTS
+  - None: read-only.
+
+UNDO
+  Nothing to undo.
+
+NOTES
+  Read-only mediation report; needs appctl admob login.
+
+SEE ALSO
+  admob report
+  admob apps
+  appctl capabilities --command "admob mediation"
+  appctl help troubleshooting-index
+```
+
+### appctl admob report
+
+```text
+appctl admob report - Network report: earnings, impressions, clicks per app (and per day with --daily)
+
+Network report: earnings, impressions, clicks per app (and per day with --daily).
+
+Runs the AdMob network report for the last --period days ending yesterday (account time zone), read-only. --app limits the rows to one registry
+alias (AdMob apps are matched to aliases by their linked store id); without it every app is returned with its alias where known. Money is in
+the account currency (report.currency_code). Needs appctl admob login first; until then the command ends HUMAN_ACTION_REQUIRED with the step.
+
+WHEN TO USE
+  Ad revenue of an app over a period.
+
+USAGE
+  appctl admob report [flags]
+
+FLAGS
+  --account                      string    AdMob publisher id (default: the first account)
+  --app                          string    Registry alias (default: every app)
+  --daily                        bool      One row per app and day
+  --period                       string    Window ending yesterday, e.g. 7d, 30d, 90d (default 30d)
+
+EXIT CODES
+  0  ok           The command succeeded (verdict pass, or warn with only informational warnings).
+  1  failure      Generic or unclassified failure; read error.code and error.message.
+  2  usage        Bad flags, arguments or unsupported flag combination. Nothing was sent to a store.
+  3  not_found    Unknown app alias, missing App Store Connect id / Play package, or the target version/track does not exist.
+  4  auth         Credentials are missing, invalid, expired, or lack the role/permission.
+  5  precondition A state guard refused the action: version/build/track in the wrong state, missing metadata, signing problem...
+  6  upstream     Transient store/network problem (5xx, rate limit, timeout). Safe to retry with backoff.
+
+JSON OUTPUT (-o json: one envelope on stdout; command data is `result`)
+  result.account: string
+  result.kind: string
+  result.period: string
+  result.app: string (optional)
+  result.report: object
+  result.totals: map
+  result.rows: [object]
+
+EXAMPLES
+  appctl admob report --period 30d
+  appctl admob report --app cabinet-doors --period 7d -o json
+  appctl admob report --app nosuchapp
+  appctl admob report --period 30d
+  appctl admob report --app cabinet-doors --period 7d --daily -o json
+  appctl admob report --app nosuchapp
+      # fails UNKNOWN_APP  [FAILURE SCENARIO]
+
+COMMON ERRORS
+  HUMAN_ACTION_REQUIRED                exit 5  The run is paused: only the human owner can do the next step.
+      fix: Do exactly the step in error.next_actions (a human, in the named session/host).
+  UNKNOWN_APP                          exit 3  The app alias, Play package or App Store Connect id is not configured.
+      fix: Use an alias from `appctl apps` (or a Play package / ASC id of a configured app).
+  USAGE_ERROR                          exit 2  Bad flags, arguments or command.
+      fix: Correct the command line using `appctl capabilities --command "<command>"`.
+  (every code: appctl errors; guide: appctl help troubleshooting-index)
+
+SIDE EFFECTS
+  - None: read-only.
+
+UNDO
+  Nothing to undo.
+
+NOTES
+  Read-only network report; needs appctl admob login.
+
+SEE ALSO
+  admob mediation
+  admob apps
+  firebase revenue
+  appctl capabilities --command "admob report"
+  appctl help troubleshooting-index
+```
 
 ### appctl age-rating
 
@@ -7306,7 +7622,7 @@ APPLE (App Store Connect perfPowerMetrics and diagnosticSignatures of the newest
   --metric launch | hangs | disk | memory | battery | termination | animation   (default: all)
   result.apple.metrics holds the newest point per metric (value, unit, percentile, goal); diagnostic_signatures lists the top signatures.
 Without --store the store follows --metric; with neither, both stores are read and one failing store makes the run partial (exit 7).
-No data (too few users, no build) is VITALS_UNAVAILABLE; a missing Play grant is HUMAN_ACTION_REQUIRED with the console step.
+No data (too few users, no build) is not a failure: the store row has status insufficient_data with error_code VITALS_UNAVAILABLE and the run still succeeds; a missing Play grant is HUMAN_ACTION_REQUIRED with the console step.
 
 WHEN TO USE
   Is the app healthy on the stores: crash and ANR rates on Play, launch/hang/disk metrics on iOS.
@@ -8465,7 +8781,7 @@ Exit codes: 0 ok, 1 failure, 2 usage, 3 not found, 4 auth, 5 precondition/human 
 
 Generated by `appctl docs --coverage` (also `appctl help coverage`). Every manual step of the Weekend Playbook 1.1.0 and Cabinet Doors 5.0.1 releases maps to an appctl command and a test; `TestCoverageAndFrictions` fails if a row points to a command, flag or test that does not exist.
 
-Rows: 86
+Rows: 88
 
 | Platform | Manual step | appctl | Test | Status |
 |---|---|---|---|---|
@@ -8546,6 +8862,8 @@ Rows: 86
 | ANDROID | Tell a not-yet-propagated Play reports grant from a wrong bucket id, and name the financial-reports permission | `appctl diagnose` | `TestPlayReportsBucketCausesAndFinancialPermission` | codified |
 | IOS | Read Apple analytics reports (instances, segments) without creating a report request | `appctl reports apple analytics` | `TestAnalyticsReadNeverCreates` | codified |
 | IOS | One-time creation of the ONGOING analytics report request, owner-approved, idempotent | `appctl reports apple analytics-setup` | `TestAnalyticsSetupIsIdempotentAndGated` | codified |
+| BOTH | Read AdMob revenue, apps and mediation per registry alias (OAuth user grant, read-only) | `appctl admob report` | `TestAdMobAppsAndReports` | codified |
+| BOTH | Owner authorizes AdMob read access without appctl automating the consent | `appctl admob login` | `TestAdMobLoginPrintsURLAndStoresOnlyARefreshToken` | codified |
 | BOTH | Which hosts run which build, and which are behind main | `appctl self status --hosts` | `TestSelfStatus` | codified |
 | BOTH | Long builds exceed tool timeouts: tracked background jobs, never pkill | `appctl jobs cancel` | `TestJobs` | codified |
 | BOTH | Run a build/sign/release detached and collect it later | `appctl release run --detach` | `TestJobs` | codified |
@@ -8585,4 +8903,5 @@ Rows: 86
 | 23 | Play vitals returned 403 from the Reporting API and nobody knew which Play Console permission was missing | appctl vitals maps the 403 to HUMAN_ACTION_REQUIRED naming 'View app quality information (read-only)' with the console path; no-data and unknown-package answers are VITALS_UNAVAILABLE, and in a two-store read one failing store is a partial result (exit 7) instead of hiding the other store | `appctl vitals` | `TestVitalsFailuresAreClear` |
 | 24 | Apps outside the registry (Pillbox, AbracaFlash, ...) could not be checked against the stores, and nothing listed what the accounts hold | published --package/--bundle-id checks any app by store id without an alias; apps discover lists every app of the App Store Connect account and every app the Play service account sees, marks registry membership, and states the Play limitation (no API enumerates a whole developer account) | `appctl apps discover` | `TestAppsDiscover` |
 | 25 | Reading install stats silently created an Apple analytics report request, a store write hidden in a read command | the read path never creates a request; the one-time creation is reports apple analytics-setup (dry run unless --yes, idempotent: lists existing requests first, never a duplicate, prints request ids); a missing request or an Admin-role 403 ends HUMAN_ACTION_REQUIRED with the step | `appctl reports apple analytics-setup` | `TestAnalyticsSetupIsIdempotentAndGated` |
+| 26 | AdMob revenue could not be read: the API accepts no service account and the OAuth grant needs the owner's browser consent | admob login prints the authorization URL and waits for the loopback redirect or accepts the pasted redirect address (--code); only a refresh token is stored (mode 600, ADMOB_TOKEN_FILE); every admob command ends HUMAN_ACTION_REQUIRED with the exact step until then | `appctl admob login` | `TestAdMobWithoutCredentialsIsHumanAction` |
 

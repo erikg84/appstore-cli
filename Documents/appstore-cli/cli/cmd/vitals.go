@@ -94,7 +94,7 @@ APPLE (App Store Connect perfPowerMetrics and diagnosticSignatures of the newest
   --metric launch | hangs | disk | memory | battery | termination | animation   (default: all)
   result.apple.metrics holds the newest point per metric (value, unit, percentile, goal); diagnostic_signatures lists the top signatures.
 Without --store the store follows --metric; with neither, both stores are read and one failing store makes the run partial (exit 7).
-No data (too few users, no build) is VITALS_UNAVAILABLE; a missing Play grant is HUMAN_ACTION_REQUIRED with the console step.`,
+No data (too few users, no build) is not a failure: the store row has status insufficient_data with error_code VITALS_UNAVAILABLE and the run still succeeds; a missing Play grant is HUMAN_ACTION_REQUIRED with the console step.`,
 		Example: `  appctl vitals cabinet-doors --metric crash --days 28
   appctl vitals cabinet-doors --store ios
   appctl vitals weekend-playbook --metric anr -o json`,

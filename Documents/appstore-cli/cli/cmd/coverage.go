@@ -101,6 +101,8 @@ var coverageMatrix = []covRow{
 	c("ANDROID", "Tell a not-yet-propagated Play reports grant from a wrong bucket id, and name the financial-reports permission", "appctl diagnose", "TestPlayReportsBucketCausesAndFinancialPermission"),
 	c("IOS", "Read Apple analytics reports (instances, segments) without creating a report request", "appctl reports apple analytics", "TestAnalyticsReadNeverCreates"),
 	c("IOS", "One-time creation of the ONGOING analytics report request, owner-approved, idempotent", "appctl reports apple analytics-setup", "TestAnalyticsSetupIsIdempotentAndGated"),
+	c("BOTH", "Read AdMob revenue, apps and mediation per registry alias (OAuth user grant, read-only)", "appctl admob report", "TestAdMobAppsAndReports"),
+	c("BOTH", "Owner authorizes AdMob read access without appctl automating the consent", "appctl admob login", "TestAdMobLoginPrintsURLAndStoresOnlyARefreshToken"),
 	c("BOTH", "Which hosts run which build, and which are behind main", "appctl self status --hosts", "TestSelfStatus"),
 	c("BOTH", "Long builds exceed tool timeouts: tracked background jobs, never pkill", "appctl jobs cancel", "TestJobs"),
 	c("BOTH", "Run a build/sign/release detached and collect it later", "appctl release run --detach", "TestJobs"),
@@ -174,6 +176,7 @@ var frictions = []friction{
 	{23, "Play vitals returned 403 from the Reporting API and nobody knew which Play Console permission was missing", "appctl vitals maps the 403 to HUMAN_ACTION_REQUIRED naming 'View app quality information (read-only)' with the console path; no-data and unknown-package answers are VITALS_UNAVAILABLE, and in a two-store read one failing store is a partial result (exit 7) instead of hiding the other store", "appctl vitals", "TestVitalsFailuresAreClear"},
 	{24, "Apps outside the registry (Pillbox, AbracaFlash, ...) could not be checked against the stores, and nothing listed what the accounts hold", "published --package/--bundle-id checks any app by store id without an alias; apps discover lists every app of the App Store Connect account and every app the Play service account sees, marks registry membership, and states the Play limitation (no API enumerates a whole developer account)", "appctl apps discover", "TestAppsDiscover"},
 	{25, "Reading install stats silently created an Apple analytics report request, a store write hidden in a read command", "the read path never creates a request; the one-time creation is reports apple analytics-setup (dry run unless --yes, idempotent: lists existing requests first, never a duplicate, prints request ids); a missing request or an Admin-role 403 ends HUMAN_ACTION_REQUIRED with the step", "appctl reports apple analytics-setup", "TestAnalyticsSetupIsIdempotentAndGated"},
+	{26, "AdMob revenue could not be read: the API accepts no service account and the OAuth grant needs the owner's browser consent", "admob login prints the authorization URL and waits for the loopback redirect or accepts the pasted redirect address (--code); only a refresh token is stored (mode 600, ADMOB_TOKEN_FILE); every admob command ends HUMAN_ACTION_REQUIRED with the exact step until then", "appctl admob login", "TestAdMobWithoutCredentialsIsHumanAction"},
 }
 
 func frictionsMarkdown() string {

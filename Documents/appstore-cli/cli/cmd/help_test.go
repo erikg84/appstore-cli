@@ -151,8 +151,8 @@ func TestCoverageAndFrictions(t *testing.T) {
 			t.Errorf("friction %d names test %s which does not exist", f.N, f.Test)
 		}
 	}
-	if len(frictions) != 25 {
-		t.Errorf("expected the 25 reported frictions, have %d", len(frictions))
+	if len(frictions) != 26 {
+		t.Errorf("expected the 26 reported frictions, have %d", len(frictions))
 	}
 	checkGenerated(t, "docs/RELEASE-COVERAGE.md", coverageMarkdown())
 	checkGenerated(t, "docs/KNOWN-FRICTIONS.md", frictionsMarkdown())

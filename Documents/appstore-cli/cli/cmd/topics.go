@@ -203,6 +203,9 @@ appctl stops (exit 5, error HUMAN_ACTION_REQUIRED, result.blocked and error.next
                             set ASC_ANALYTICS_KEY_FILE/_KEY_ID/_ISSUER_ID. Without it reports apple analytics ends HUMAN_ACTION_REQUIRED.
   APPLE ANALYTICS REQUEST   once per app, after the owner approves: appctl reports apple analytics-setup <app> --yes (idempotent, never a duplicate);
                             Apple produces the first reports up to 48 hours later. Reading never creates a request.
+  ADMOB LOGIN               AdMob accepts no service account. Once: create a Desktop-app OAuth client (Google Cloud console > enable AdMob API >
+                            Credentials), set ADMOB_CLIENT_FILE; then appctl admob login prints a URL the AdMob account owner opens and approves
+                            (read-only). appctl never automates the consent. Until then appctl admob * ends HUMAN_ACTION_REQUIRED.
   PLAY VITALS (403)         same screen, tick "View app quality information (read-only)"; until then appctl vitals --store android fails
                             with HUMAN_ACTION_REQUIRED.
 Then continue: appctl release resume <run-id> --yes (or the command named in result.blocked.resume_command).
