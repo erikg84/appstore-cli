@@ -78,17 +78,19 @@ func appSummaries() []store.AppSummary {
 	return apps
 }
 
+// normalizeStore maps any accepted spelling to ios, android or both (the vocabulary of the data commands).
 func normalizeStore(value string) (string, error) {
-	value = strings.ToLower(strings.TrimSpace(value))
-	if value == "" {
-		value = "both"
+	c, err := parseStore(value)
+	if err != nil {
+		return "", err
 	}
-	switch value {
-	case "ios", "android", "both":
-		return value, nil
-	default:
-		return "", apperr.Usage("invalid store %q (expected ios, android, or both)", value)
+	switch c {
+	case "apple":
+		return "ios", nil
+	case "google":
+		return "android", nil
 	}
+	return "both", nil
 }
 
 func wantsIOS(storeName string) bool {

@@ -89,7 +89,7 @@ Use --store to target one platform or both.`,
 			})
 		},
 	}
-	listCmd.Flags().StringVar(&storeFlag, "store", "both", "Platform to query: ios, android, or both")
+	listCmd.Flags().StringVar(&storeFlag, "store", "both", storeUsage("both"))
 	parent.AddCommand(listCmd)
 	return parent
 }

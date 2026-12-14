@@ -195,7 +195,7 @@ failing check is an auth problem) with error DIAG_CHECKS_FAILED; the full report
 			return finishDiagnose(res)
 		},
 	}
-	cmd.Flags().StringVar(&storeFlag, "store", "all", "apple|ios, google|android|play or all")
+	cmd.Flags().StringVar(&storeFlag, "store", "all", storeUsage("all"))
 	cmd.Flags().StringVar(&aab, "aab", "", "Check this .aab (package, versionCode, signing certificate SHA1)")
 	cmd.Flags().StringVar(&ipa, "ipa", "", "Check this .ipa (bundle id, build number, embedded provisioning profile)")
 	cmd.Flags().BoolVar(&deep, "deep", false, "Also run the slower checks (every alias live, codesign authority)")
@@ -205,8 +205,12 @@ failing check is an auth problem) with error DIAG_CHECKS_FAILED; the full report
 
 func diagnoseStores(flag string, d *diagnoser) ([]string, error) {
 	var out []string
-	switch strings.ToLower(strings.TrimSpace(flag)) {
-	case "", "all", "both":
+	canon, perr := parseStore(flag)
+	if perr != nil {
+		return nil, perr
+	}
+	switch canon {
+	case "", "all":
 		if !d.haveApp {
 			return []string{"apple", "google"}, nil
 		}
@@ -217,11 +221,7 @@ func diagnoseStores(flag string, d *diagnoser) ([]string, error) {
 			out = append(out, "google")
 		}
 	default:
-		s, err := normalizeReleaseStore(flag)
-		if err != nil {
-			return nil, err
-		}
-		out = []string{s}
+		out = []string{canon}
 	}
 	if len(out) == 0 {
 		return nil, apperr.Usage("the app has neither an App Store Connect id nor a Play package")

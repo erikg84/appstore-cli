@@ -70,16 +70,9 @@ func requirePlayPackage(ref string) (string, string, error) {
 }
 
 // normalizeReleaseStore accepts google|android and apple|ios.
+// normalizeReleaseStore maps any accepted spelling to apple or google ("" stays empty).
 func normalizeReleaseStore(value string) (string, error) {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "google", "android", "play":
-		return "google", nil
-	case "apple", "ios", "app-store":
-		return "apple", nil
-	case "":
-		return "", nil
-	}
-	return "", apperr.Usage("invalid store %q (expected google or apple)", value)
+	return parseOneStore(value)
 }
 
 // loadText returns inline text or the contents of a file (not both).

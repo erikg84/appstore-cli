@@ -90,7 +90,7 @@ use 'appctl builds wait' to wait for processing.`,
 	cmd.Flags().StringVar(&app, "app", "", "App alias or Play package (required for google)")
 	cmd.Flags().StringVar(&file, "file", "", "Path to the .aab or .ipa (required)")
 	cmd.Flags().StringVar(&track, "track", "internal", "Play track: internal|alpha|beta|production")
-	cmd.Flags().StringVar(&storeFlag, "store", "", "google or apple (default: inferred from the file extension)")
+	cmd.Flags().StringVar(&storeFlag, "store", "", storeUsageOne("inferred from the file extension"))
 	cmd.Flags().StringVar(&status, "status", "", "Play release status: draft|completed (default completed; draft on production)")
 	cmd.Flags().StringVar(&notes, "notes", "", "Play release notes text (max 500 characters)")
 	cmd.Flags().StringVar(&notesFile, "notes-file", "", "Read Play release notes from a file")

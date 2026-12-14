@@ -1074,11 +1074,19 @@ func normalizeStores(in []string, app config.App, p config.Profile) ([]string, e
 	if len(in) == 0 {
 		in = []string{"apple", "google"}
 	}
+	var expanded []string
 	for _, s := range in {
-		n, err := normalizeReleaseStore(s)
-		if err != nil || n == "" {
-			return nil, apperr.Usage("invalid --stores entry %q (apple, google)", s)
+		c, err := parseStore(s)
+		if err != nil || c == "" {
+			return nil, apperr.Usage("invalid --stores entry %q: accepted values are %s", s, storeAcceptedText)
 		}
+		if c == "all" {
+			expanded = append(expanded, "apple", "google")
+		} else {
+			expanded = append(expanded, c)
+		}
+	}
+	for _, n := range expanded {
 		switch {
 		case n == "apple" && app.ASCAppID != "" && p.IOS != nil:
 			out = append(out, n)
@@ -1190,7 +1198,7 @@ Git: --commit commits the bumped files; --push pushes main for owner repos only 
 	}
 	fl := cmd.Flags()
 	fl.StringVar(&version, "version", "", "Marketing version to release, e.g. 1.1.1 (required)")
-	fl.StringVar(&stores, "stores", "apple,google", "Stores to release to: apple, google or both")
+	fl.StringVar(&stores, "stores", "apple,google", "Stores to release to, comma-separated: apple|ios, google|android|play, all|both")
 	fl.StringVar(&f.NotesFile, "notes-file", "", "Release notes file (Play changelog max 500, App Store What's New max 4000 characters)")
 	fl.StringVar(&f.Notes, "notes", "", "Release notes text")
 	fl.BoolVar(&f.FromCleanClone, "from-clean-clone", false, "Build from a clean clone of committed HEAD (requires the version bump to be committed: use --commit)")
@@ -1460,7 +1468,7 @@ Read-only. A mismatch exits 5 RELEASE_VERIFY_MISMATCH with rows[] saying expecte
 	fl.StringVar(&version, "version", "", "Expected marketing version (default: the repo's)")
 	fl.Int64Var(&code, "android-code", 0, "Expected versionCode (default: the repo's)")
 	fl.StringVar(&build, "ios-build", "", "Expected iOS build (default: the repo's)")
-	fl.StringVar(&stores, "stores", "apple,google", "Stores to verify")
+	fl.StringVar(&stores, "stores", "apple,google", "Stores to verify, comma-separated: apple|ios, google|android|play, all|both")
 	fl.StringVar(&track, "track", "production", "Play track expected to hold the release")
 	fl.BoolVar(&allowPending, "allow-pending", true, "Treat an App Store version in review/release pipeline as OK")
 	return cmd

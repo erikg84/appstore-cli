@@ -132,6 +132,8 @@ func classifyCases() map[string][]struct {
 		CodeSignExportFailed:               {{errors.New(`exportArchive failed on mac-studio: error: exportArchive: No signing certificate "iOS Distribution" found`), ""}},
 		CodeReleaseRunNotFound:             {{errors.New(`no release run "rel-20261213-abc" (see appctl release runs)`), ""}},
 		CodeReleaseVerifyMismatch:          {{errors.New(`release verify: live version does not match: google-play shows 1.0.9 (expected 1.1.0)`), ""}},
+		CodePlayReviews7Day:                {{errors.New(`play reviews api returns only reviews from the last 7 days`), ""}},
+		CodeCredsPushFailed:                {{errors.New(`creds push failed on dell-xps: sha256 of the copied key differs`), ""}},
 		CodeSelfInstallFailed:              {{errors.New(`self install failed on dell-xps: installed version dev-abc123 != built dev-def456`), ""}},
 		CodeHostUnreachable:                {{errors.New(`host dualrig unreachable: ssh: Could not resolve hostname dualrig`), ""}},
 		CodeUnknownError:                   {{errors.New("something nobody has seen before"), ""}},

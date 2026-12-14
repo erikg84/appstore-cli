@@ -77,7 +77,7 @@ rollout is refused.`,
 	cmd.Flags().StringVar(&app, "app", "", "App alias or Play package (required)")
 	cmd.Flags().StringVar(&from, "from", "", "Source track (required)")
 	cmd.Flags().StringVar(&to, "to", "", "Destination track (required)")
-	cmd.Flags().StringVar(&storeFlag, "store", "google", "Store (only google has tracks)")
+	cmd.Flags().StringVar(&storeFlag, "store", "google", storeUsageOne("google")+"; only google has tracks")
 	cmd.Flags().StringVar(&status, "status", "", "Release status on the destination: draft|completed")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Validate only; never commit (same as omitting --yes)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "Commit the promotion")

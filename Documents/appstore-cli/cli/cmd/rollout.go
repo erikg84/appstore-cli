@@ -28,7 +28,7 @@ unchanged. The edit is committed ONLY with --yes; without it (or with
 	}
 	cmd.PersistentFlags().StringVar(&f.app, "app", "", "App alias or Play package (required)")
 	cmd.PersistentFlags().StringVar(&f.track, "track", "production", "Track")
-	cmd.PersistentFlags().StringVar(&f.store, "store", "google", "Store (only google has rollouts)")
+	cmd.PersistentFlags().StringVar(&f.store, "store", "google", storeUsageOne("google")+"; only google has rollouts")
 	cmd.PersistentFlags().BoolVar(&f.dryRun, "dry-run", false, "Validate only; never commit (same as omitting --yes)")
 	cmd.PersistentFlags().BoolVar(&f.yes, "yes", false, "Commit the change")
 	cmd.PersistentFlags().DurationVar(&f.timeout, "timeout", 10*time.Minute, "Overall time limit")

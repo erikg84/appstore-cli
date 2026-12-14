@@ -183,7 +183,7 @@ becomes a warning and the rest is still returned (exit 7 partial). Read-only.`,
 		},
 	}
 	cmd.Flags().StringVar(&since, "since", "", "Only events newer than this: 24h, 7d, 2w, 2026-12-01 or RFC3339 (undated Play events are kept)")
-	cmd.Flags().StringVar(&storeFlag, "store", "all", "apple|ios, google|android|play or all")
+	cmd.Flags().StringVar(&storeFlag, "store", "all", storeUsage("all"))
 	cmd.Flags().StringVar(&include, "include", "remote,local", "Sources: remote (the stores), local (the publish journal) or both")
 	cmd.Flags().IntVar(&limit, "limit", 100, "Maximum timeline events returned (0 = all); the summary always covers everything")
 	return cmd
@@ -191,8 +191,12 @@ becomes a warning and the rest is still returned (exit 7 partial). Read-only.`,
 
 func historyStores(flag string, app config.App) ([]string, error) {
 	var want []string
-	switch strings.ToLower(strings.TrimSpace(flag)) {
-	case "", "all", "both":
+	canon, perr := parseStore(flag)
+	if perr != nil {
+		return nil, perr
+	}
+	switch canon {
+	case "", "all":
 		if app.ASCAppID != "" {
 			want = append(want, "apple")
 		}
@@ -200,11 +204,7 @@ func historyStores(flag string, app config.App) ([]string, error) {
 			want = append(want, "google")
 		}
 	default:
-		s, err := normalizeReleaseStore(flag)
-		if err != nil {
-			return nil, err
-		}
-		want = []string{s}
+		want = []string{canon}
 	}
 	if len(want) == 0 {
 		return nil, apperr.Usage("the app has neither an App Store Connect id nor a Play package")

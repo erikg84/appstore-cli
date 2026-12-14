@@ -21,5 +21,7 @@ const (
 	CodeReleaseRunNotFound     = "RELEASE_RUN_NOT_FOUND"
 	CodeReleaseVerifyMismatch  = "RELEASE_VERIFY_MISMATCH"
 	CodeSelfInstallFailed      = "SELF_INSTALL_FAILED"
+	CodePlayReviews7Day        = "PLAY_REVIEWS_7_DAY_WINDOW"
+	CodeCredsPushFailed        = "CREDS_PUSH_FAILED"
 	CodeHostUnreachable        = "HOST_UNREACHABLE"
 )

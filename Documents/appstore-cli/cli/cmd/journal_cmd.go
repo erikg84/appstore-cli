@@ -46,7 +46,14 @@ Newest first. Read-only.`,
   appctl journal export > journal-backup.jsonl`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			f.Store = store
+			cs, serr := parseStore(store)
+			if serr != nil {
+				return die(serr)
+			}
+			if cs == "all" {
+				cs = ""
+			}
+			f.Store = cs
 			if since != "" {
 				t, err := journal.ParseSince(since, time.Now())
 				if err != nil {
@@ -88,7 +95,7 @@ Newest first. Read-only.`,
 	cmd.Flags().StringVar(&f.App, "app", "", "Only this app alias")
 	cmd.Flags().StringVar(&since, "since", "", "Only records newer than this: 24h, 7d, 2w, 2026-12-01 or RFC3339")
 	cmd.Flags().StringVar(&until, "until", "", "Only records older than this (same formats as --since)")
-	cmd.Flags().StringVar(&store, "store", "", "Only this store: google|android|play or apple|ios")
+	cmd.Flags().StringVar(&store, "store", "", "Only this store: apple|ios or google|android|play (all|both = no filter)")
 	cmd.Flags().StringVar(&f.Command, "command", "", "Only this command, e.g. upload, \"rollout halt\", submit")
 	cmd.Flags().StringVar(&f.Outcome, "outcome", "", "Only this outcome: ok|refused|failed")
 	cmd.Flags().StringVar(&f.ErrorCode, "error-code", "", "Only records with this error code")

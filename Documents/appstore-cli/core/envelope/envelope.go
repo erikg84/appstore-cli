@@ -33,8 +33,9 @@ const (
 
 // Warning is a non-fatal observation.
 type Warning struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code        string              `json:"code"`
+	Message     string              `json:"message"`
+	NextActions []apperr.NextAction `json:"next_actions,omitempty"`
 }
 
 // Meta describes the run itself.

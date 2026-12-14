@@ -95,7 +95,7 @@ breakdowns such as country, device, and OS version.`,
 		},
 	}
 
-	cmd.Flags().StringVar(&storeFlag, "store", "both", "Platform to query: ios, android, or both")
+	cmd.Flags().StringVar(&storeFlag, "store", "both", storeUsage("both"))
 	cmd.Flags().StringVar(&breakdown, "breakdown", "overview", "Android breakdown: overview, country, device, os_version, app_version, language, or carrier")
 	return cmd
 }
