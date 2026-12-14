@@ -81,6 +81,9 @@ func newFirebaseMetricsCmd() *cobra.Command {
 				warn("METRICS_NOT_COMPUTED", "these fields are null, not zero, because GA4 does not compute them here: "+strings.Join(metrics.NotComputed, ", ")+" (retention needs a GA4 cohort exploration, not runReport)")
 			}
 
+			if metrics.AvgSessionDuration != nil && *metrics.AvgSessionDuration > 3600 {
+				warn("GA4_SESSION_DURATION_IMPLAUSIBLE", fmt.Sprintf("average session length is %.0f seconds (over an hour): check the property's session and engagement settings before trusting it", *metrics.AvgSessionDuration))
+			}
 			return render(metrics, func() { printMetricsTable(metrics) })
 		},
 	}
@@ -99,10 +102,10 @@ func printMetricsTable(m store.AppMetrics) {
 		}
 		return fmt.Sprint(*v)
 	}
-	fmt.Printf("DAU:            %s\n", numOrNA(m.DAU))
-	fmt.Printf("MAU:            %s\n", numOrNA(m.MAU))
+	fmt.Printf("DAU (daily mean): %s\n", numOrNA(m.DAU))
+	fmt.Printf("MAU (28 days):  %s\n", numOrNA(m.MAU))
 	if m.CrashFreeRate != nil {
-		fmt.Printf("Crash-free:     %.2f%%\n", *m.CrashFreeRate*100)
+		fmt.Printf("Crash-free:     %.2f%% (GA4 fraction x 100)\n", *m.CrashFreeRate*100)
 	} else {
 		fmt.Println("Crash-free:     n/a (not computed)")
 	}

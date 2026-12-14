@@ -23,7 +23,7 @@ func init() {
 			Examples: []helpEx{{Cmd: "appctl " + path + " --app cabinet-doors"}, {Cmd: "appctl " + path + " --app cabinet-doors -o json"}, {Cmd: "appctl " + path + " --app snake", Note: "fails FIREBASE_PROJECT_UNMAPPED: no Firebase project is mapped for the app (appctl firebase map)", Fail: true}}, See: []string{"firebase map", "diagnose", "release verify"}})
 	}
 	fb("firebase crashes", "Crash report: top issues, affected users and the crash-free rate.")
-	fb("firebase metrics", "App health metrics: DAU, MAU, crash-free rate, ARPU.")
+	fb("firebase metrics", "App health metrics: DAU (mean of daily active users), MAU (unique users over 28 days), avg session in seconds, crash-free rate as a fraction 0-1, ARPU.")
 	fb("firebase revenue", "Revenue breakdown: in-app purchases, ads and subscriptions.")
 	regHelp("journal export", helpSpec{When: "Ship the journal to another system.",
 		Examples: []helpEx{{Cmd: "appctl journal export > journal.jsonl"}, {Cmd: "appctl journal export -o json"}, {Cmd: "appctl journal --limit 5"}}, See: []string{"journal", "guide journal"}})

@@ -23,6 +23,8 @@ type fbFake struct {
 	adcOK       bool
 	noRows      bool
 	zeroRow     bool
+	crashFree   string
+	emptyProp   bool // GA4 answers dimension-less reports with an all-zero row for a property without events
 	noProps     bool
 	crashStatus int
 	crashBody   string
@@ -32,7 +34,8 @@ func useFirebase(t *testing.T) *fbFake {
 	t.Helper()
 	f := &fbFake{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.Copy(io.Discard, r.Body)
+		rawBody, _ := io.ReadAll(r.Body)
+		body := string(rawBody)
 		f.mu.Lock()
 		f.paths = append(f.paths, r.URL.Path)
 		f.mu.Unlock()
@@ -40,8 +43,39 @@ func useFirebase(t *testing.T) *fbFake {
 		switch {
 		case strings.HasSuffix(r.URL.Path, ":runReport") && f.noRows:
 			io.WriteString(w, `{"metricHeaders":[{"name":"activeUsers"}],"rowCount":0}`)
-		case strings.HasSuffix(r.URL.Path, ":runReport") && f.zeroRow:
-			io.WriteString(w, `{"metricHeaders":[{"name":"activeUsers"},{"name":"active28DayUsers"},{"name":"averageSessionDuration"},{"name":"totalRevenue"}],"rows":[{"metricValues":[{"value":"0"},{"value":"0"},{"value":"0"},{"value":"0"}]}]}`)
+		case strings.HasSuffix(r.URL.Path, ":runReport") && f.emptyProp:
+			switch {
+			case strings.Contains(body, "userEngagementDuration"):
+				io.WriteString(w, `{"metricHeaders":[{"name":"sessions"},{"name":"userEngagementDuration"},{"name":"averageSessionDuration"},{"name":"totalRevenue"},{"name":"crashFreeUsersRate"}],"rows":[{"metricValues":[{"value":"0"},{"value":"0"},{"value":"0"},{"value":"0"},{"value":"1"}]}]}`)
+			case strings.Contains(body, `"date"`):
+				io.WriteString(w, `{"dimensionHeaders":[{"name":"date"}],"metricHeaders":[{"name":"activeUsers"}],"rowCount":0}`)
+			default:
+				io.WriteString(w, `{"metricHeaders":[{"name":"activeUsers"}],"rows":[{"metricValues":[{"value":"0"}]}]}`)
+			}
+		case strings.HasSuffix(r.URL.Path, ":runReport") && strings.Contains(body, "userEngagementDuration"):
+			// recorded shape of the GA4 totals report (no dimensions): one row, string values, seconds
+			switch {
+			case f.zeroRow:
+				io.WriteString(w, `{"metricHeaders":[{"name":"sessions"},{"name":"userEngagementDuration"},{"name":"averageSessionDuration"},{"name":"totalRevenue"}],"rows":[{"metricValues":[{"value":"0"},{"value":"0"},{"value":"0"},{"value":"0"}]}]}`)
+			case f.crashFree != "":
+				io.WriteString(w, `{"metricHeaders":[{"name":"sessions"},{"name":"userEngagementDuration"},{"name":"averageSessionDuration"},{"name":"totalRevenue"},{"name":"crashFreeUsersRate"}],"rows":[{"metricValues":[{"value":"600"},{"value":"54000"},{"value":"90"},{"value":"0"},{"value":"`+f.crashFree+`"}]}]}`)
+			default:
+				io.WriteString(w, `{"metricHeaders":[{"name":"sessions"},{"name":"userEngagementDuration"},{"name":"averageSessionDuration"},{"name":"totalRevenue"}],"rows":[{"metricValues":[{"value":"600"},{"value":"54000"},{"value":"90"},{"value":"5"}]}]}`)
+			}
+		case strings.HasSuffix(r.URL.Path, ":runReport") && strings.Contains(body, `"date"`):
+			// daily report: 3 days of activity inside a 30 day window
+			if f.zeroRow {
+				io.WriteString(w, `{"dimensionHeaders":[{"name":"date"}],"metricHeaders":[{"name":"activeUsers"}],"rows":[{"dimensionValues":[{"value":"20261201"}],"metricValues":[{"value":"0"}]}]}`)
+				return
+			}
+			io.WriteString(w, `{"dimensionHeaders":[{"name":"date"}],"metricHeaders":[{"name":"activeUsers"}],"rows":[{"dimensionValues":[{"value":"20261201"}],"metricValues":[{"value":"300"}]},{"dimensionValues":[{"value":"20261202"}],"metricValues":[{"value":"330"}]},{"dimensionValues":[{"value":"20261203"}],"metricValues":[{"value":"270"}]}]}`)
+		case strings.HasSuffix(r.URL.Path, ":runReport") && strings.Contains(body, `"activeUsers"`):
+			// 28 day unique users, no dimensions
+			if f.zeroRow {
+				io.WriteString(w, `{"metricHeaders":[{"name":"activeUsers"}],"rows":[{"metricValues":[{"value":"0"}]}]}`)
+				return
+			}
+			io.WriteString(w, `{"metricHeaders":[{"name":"activeUsers"}],"rows":[{"metricValues":[{"value":"1500"}]}]}`)
 		case strings.HasSuffix(r.URL.Path, ":runReport"):
 			io.WriteString(w, `{"metricHeaders":[{"name":"totalRevenue"},{"name":"purchaseRevenue"},{"name":"totalAdRevenue"}],"rows":[{"metricValues":[{"value":"12.5"},{"value":"10"},{"value":"2.5"}]}]}`)
 		case strings.HasSuffix(r.URL.Path, "/androidApps"):
@@ -285,5 +319,57 @@ func TestFirebaseMetricsNoRowsIsNullNotZero(t *testing.T) {
 	r = resultOf(t, env)
 	if code != 0 || r["dau"] != 0.0 || r["mau"] != 0.0 || r["revenue_usd"] != 0.0 || r["no_data"] != nil || strings.Contains(mustJSON(env["warnings"]), "GA4_NO_DATA") {
 		t.Fatalf("real zero: %d %v", code, mustJSON(env))
+	}
+}
+
+// Definitions: DAU is the mean of daily active users, MAU the unique users over 28 days, the session
+// length is seconds per session, and crash-free is a fraction (a percentage from GA4 is normalized).
+func TestFirebaseMetricsDefinitions(t *testing.T) {
+	newFixture(t)
+	t.Setenv("FIREBASE_APPS_FILE", filepath.Join(t.TempDir(), "none.json"))
+	t.Setenv("APPCTL_GA4_PROPERTY_VENUS", "424242424")
+	f := useFirebase(t)
+	env, code := runJSON(t, "firebase", "metrics", "--app", "venus", "--days", "30")
+	r := resultOf(t, env)
+	// (300+330+270)/30 days = 30; the daily values are never summed into MAU
+	if code != 0 || r["dau"] != 30.0 || r["mau"] != 1500.0 {
+		t.Fatalf("dau/mau: %d %v", code, mustJSON(r))
+	}
+	// 54000 engagement seconds / 600 sessions = 90 seconds, not 54000 and not 54000/days
+	if r["avg_session_duration_s"] != 90.0 || strings.Contains(mustJSON(env["warnings"]), "GA4_SESSION_DURATION_IMPLAUSIBLE") {
+		t.Fatalf("session: %v", mustJSON(env))
+	}
+	if r["crash_free_rate"] != nil {
+		t.Fatalf("crash_free_rate without the metric must be null: %v", r["crash_free_rate"])
+	}
+	f.crashFree = "0.992"
+	env, _ = runJSON(t, "firebase", "metrics", "--app", "venus")
+	if v := resultOf(t, env)["crash_free_rate"]; v != 0.992 {
+		t.Fatalf("fraction kept as is: %v", v)
+	}
+	f.crashFree = "99.2"
+	env, _ = runJSON(t, "firebase", "metrics", "--app", "venus")
+	if v := resultOf(t, env)["crash_free_rate"]; v != 0.992 {
+		t.Fatalf("percentage normalized to a fraction: %v", v)
+	}
+}
+
+// A property that never received an event still answers dimension-less reports with one row of zeros
+// (and crash-free 1): that is "no data", not 0 users and 100% crash-free.
+func TestFirebaseMetricsEmptyPropertyIsNoData(t *testing.T) {
+	newFixture(t)
+	t.Setenv("FIREBASE_APPS_FILE", filepath.Join(t.TempDir(), "none.json"))
+	t.Setenv("APPCTL_GA4_PROPERTY_VENUS", "424242424")
+	f := useFirebase(t)
+	f.emptyProp = true
+	env, _ := runJSON(t, "firebase", "metrics", "--app", "venus")
+	r := resultOf(t, env)
+	for _, k := range []string{"dau", "mau", "avg_session_duration_s", "crash_free_rate", "revenue_usd"} {
+		if v, present := r[k]; !present || v != nil {
+			t.Fatalf("%s must be null for an empty property, got %v", k, v)
+		}
+	}
+	if r["no_data"] != true || !strings.Contains(mustJSON(env["warnings"]), "GA4_NO_DATA") {
+		t.Fatalf("empty property: %v", mustJSON(env))
 	}
 }

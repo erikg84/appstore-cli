@@ -136,6 +136,9 @@ type AppMetrics struct {
 	AppID      string `json:"app_id"`
 	PeriodDays int    `json:"period_days"`
 	// Counts are null when GA4 returned no rows (no data), never 0; a real 0 from a returned row stays 0.
+	// DAU is the mean of the daily activeUsers over the window; MAU is the unique activeUsers over the
+	// last 28 days. avg_session_duration_s is in seconds (userEngagementDuration / sessions).
+	// crash_free_rate is a fraction between 0 and 1 (0.99 means 99%).
 	DAU *int `json:"dau"`
 	MAU *int `json:"mau"`
 	// Retention and crash-free are null when the source did not compute them (0 would read as "everyone left").

@@ -2086,7 +2086,7 @@ SEE ALSO
 ```text
 appctl firebase metrics - App health metrics: DAU, MAU, crash-free rate, ARPU
 
-App health metrics: DAU, MAU, crash-free rate, ARPU. Data comes from Firebase/GA4 for the app's own project and property (appctl firebase map shows what resolves: env, profile, registry). Read-only.
+App health metrics: DAU (mean of daily active users), MAU (unique users over 28 days), avg session in seconds, crash-free rate as a fraction 0-1, ARPU. Data comes from Firebase/GA4 for the app's own project and property (appctl firebase map shows what resolves: env, profile, registry). Read-only.
 
 WHEN TO USE
   Checking app health after a release.
